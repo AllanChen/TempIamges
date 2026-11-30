@@ -1,7 +1,7 @@
-<!-- slug: remove-image-background-mac | kind: use-case | status: published | date: 2026-10-29 | updated: 2026-11-16
+<!-- slug: remove-image-background-mac | kind: use-case | status: published | date: 2026-10-29 | updated: 2026-11-30
 | title: Remove an Image Background on Mac: Preview, Finder or AI — Glance Preview
-| h1: Remove an image background on Mac, right from the preview
-| description: Remove an image background on Mac for free in Preview or Finder, what to check when Preview won't do it, or one-click AI in Glance Preview with a compare step.
+| h1: How to remove a background in Preview on Mac
+| description: Remove a background in Preview on Mac. Keep the original JPEG, cut out a subject from a PDF page, or check rough edges with Glance Preview.
 | related: Compare two images on Mac=/en/compare-images-mac/, AI Widgets and credits=/en/widgets/, AI model disclosure=/en/ai-models/, Download and install=/en/install/ -->
 <p class="lead">You open an image, and the background is wrong. macOS can remove it for free from Preview or Finder. If the edges come out rough, or you want to check the cut-out against the original in the same window, you can run a one-click AI tool from Glance Preview instead. The trade-off: the AI route uploads the image to the cloud and uses credits; the built-in route does neither.</p>
 
@@ -12,7 +12,7 @@
 <tbody>
 <tr><td>Suited to</td><td>A quick cut-out on a clear subject</td><td>A second try when edges are rough, and checking it against the original</td></tr>
 <tr><td>Cost</td><td>Free</td><td>20 credits per run; new accounts start with 100</td></tr>
-<tr><td>Where it runs</td><td>On your Mac</td><td>In the cloud; the image is uploaded to Glance</td></tr>
+<tr><td>Where it runs</td><td>On your Mac</td><td>In the cloud; the image is uploaded to Glance Preview</td></tr>
 <tr><td>Limits</td><td>No side-by-side check against the original</td><td>Apple silicon, sign-in needed for cloud tools</td></tr>
 </tbody>
 </table>
@@ -20,7 +20,7 @@
 <h2>Method 1: use what your Mac already has</h2>
 <p><strong>In Preview.</strong> Open the image in Preview and click the Remove Background button in the toolbar, as described in Apple's <a href="https://support.apple.com/guide/preview/remove-a-background-or-extract-an-image-prvw15636/mac" rel="noopener">Preview guide</a>. If Preview offers to convert the file to PNG, choose File &gt; Duplicate beforehand if you want to keep the original.</p>
 <p><strong>In Finder.</strong> Control-click the image, choose Quick Actions, then Remove Background (Apple's <a href="https://support.apple.com/guide/mac-help/perform-quick-actions-in-the-finder-on-mac-mchl97ff9142/mac" rel="noopener">Quick Actions guide</a>). If you don't see it, choose Customize to turn it on.</p>
-<p><strong>If it doesn't work in Preview.</strong> Apple's guide notes two common snags. If Preview asks to convert the file to PNG and you click Cancel, the background is not removed: either click Convert, or choose File &gt; Duplicate and remove the background from the copy. If the image sits inside a PDF, export that page as an image (File &gt; Export, Format PNG) and open the exported file, because the image markup tools do not work on a picture inside a PDF.</p>
+<p><strong>If it doesn't work in Preview.</strong> Apple's guide notes two common snags. If Preview asks to convert the file to PNG and you click Cancel, the background is not removed: either click Convert, or choose File &gt; Duplicate and remove the background from the copy. For a picture inside a PDF, choose View &gt; Thumbnails, select its page, then choose File &gt; Export and select PNG. Open the saved PNG in Preview to use the image tools.</p>
 <p>For a product on a plain background, this is often all you need. If the edges look rough, for example around hair, fur or glass, try the next method on the same image and compare.</p>
 
 <h2>Method 2: fix it from the preview in Glance Preview</h2>
@@ -36,10 +36,10 @@
 
 <h2>Honest limits</h2>
 <ul>
-<li><strong>Cloud and upload.</strong> Background Remover Pro uploads the image to Glance for processing and does not work offline. The <a href="/en/ai-models/">AI model disclosure</a> lists the model and the processing service.</li>
-<li><strong>Credits.</strong> Each run uses credits and needs an account. Viewing and comparing images do not. If a task fails on Glance's side, the credits are returned, as described on the <a href="/en/pricing/">Pricing page</a>.</li>
+<li><strong>Cloud and upload.</strong> Background Remover Pro uploads the image to Glance Preview for processing and does not work offline. The <a href="/en/ai-models/">AI model disclosure</a> lists the model and the processing service.</li>
+<li><strong>Credits.</strong> Each run uses credits and needs an account. Viewing and comparing images do not. If a task fails on the Glance Preview service, the credits are returned, as described on the <a href="/en/pricing/">Pricing page</a>.</li>
 <li><strong>Purchases.</strong> New accounts start with 100 free credits, and you can buy more credit packs in the app (see <a href="/en/pricing/">Pricing</a>).</li>
-<li><strong>Requirements.</strong> Apple silicon Macs, macOS 12.3 or later. The <a href="/en/install/">install page</a> shows the one-time Open Anyway step.</li>
+<li><strong>Requirements.</strong> Apple silicon Macs, macOS 12.3 or later. The <a href="/en/install/">install page</a> lists the first-launch steps.</li>
 <li><strong>Your images.</strong> Process images you own or have permission to edit. See the <a href="/en/acceptable-use/">acceptable use policy</a>.</li>
 </ul>
 
@@ -52,6 +52,8 @@
 <p>Recent versions of macOS can do it in Preview with the Remove Background button, or in Finder with Quick Actions &gt; Remove Background. Neither costs anything.</p>
 <h3>Why can't I remove the background in Preview on Mac?</h3>
 <p>Check three things. Preview may ask to convert the file to PNG: click Convert, or cancel, choose File &gt; Duplicate and try again on the copy. If the picture is inside a PDF, export that page as a PNG and open that file instead, because the image tools do not work inside a PDF. If the button still does nothing useful, try Finder: Control-click the file, choose Quick Actions &gt; Remove Background (turn it on under Customize if it is missing). For rough edges, open the file in Glance Preview and run Widgets &gt; Background Remover Pro (20 credits), then check the cut-out with Compare or Slider.</p>
+<h3>How can I keep just one person from a group photo in Preview?</h3>
+<p>Open the Markup toolbar, open Selection Tools and choose Smart Lasso. Trace a loop around the person, keeping their outline inside the thick stroke. Close the loop and choose Edit &gt; Copy, then paste the cut-out into your document. <a href="https://support.apple.com/guide/preview/remove-a-background-or-extract-an-image-prvw15636/mac">Apple’s illustrated guide</a> shows the tool icons.</p>
 <h3>How do I remove a background from the image I am previewing in Glance Preview?</h3>
 <p>Right-click the image, choose Widgets, then Background Remover Pro. The result appears next to the original, and you can check it with Compare or Slider.</p>
 <h3>Does Glance Preview's background remover cost money?</h3>
