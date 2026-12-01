@@ -106,7 +106,15 @@ class SiteTests(unittest.TestCase):
         english = {p['slug']: p for p in content.load_posts(build.SRC/'posts') if p['status'] == 'published'}
         for lang in ('ja', 'de'):
             posts = content.load_posts(build.SRC/'i18n'/lang/'posts', lang)
-            self.assertEqual({p['slug'] for p in posts}, set(english), lang)
+            translated = {p['slug'] for p in posts}
+            self.assertLessEqual(translated, set(english), lang)
+            for slug in english.keys() - translated:
+                with self.subTest(lang=lang, untranslated=slug):
+                    en_path = english[slug]['path']
+                    missing_path = en_path.replace('/en/', '/' + lang + '/', 1)
+                    self.assertNotIn(missing_path, self.pages)
+                    self.assertNotIn(build.SITE + missing_path, self.sitemap)
+                    self.assertFalse(self.pages[en_path].select('link', rel='alternate', hreflang=lang))
             for kind in content.KINDS:
                 index = content.base_for(lang, kind)
                 self.assertIn(build.SITE + index, self.sitemap)
