@@ -40,6 +40,41 @@ UPDATED = "2026-11-20"
 # api.indexnow.org with changed URLs, and engines verify it at /<key>.txt.
 INDEXNOW_KEY = "909a04701230a0b72c22faa5c10d16e1"
 
+WIN_HOST = "downloads.glancepreview.com"
+
+
+def windows_release() -> dict:
+    """Glance for Windows is hosted on R2 (too large for Pages), so its facts come from
+    src/windows-release.json instead of being computed from a local file."""
+    from urllib.parse import urlparse
+    data = json.loads((SRC / "windows-release.json").read_text(encoding="utf-8"))
+    version = data.get("version", "")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit(f"windows-release.json: bad version {version!r}")
+    if not data.get("minimumOs"):
+        raise SystemExit("windows-release.json: missing minimumOs")
+    for kind, suffix in (("setup", "-Setup.exe"), ("zip", ".zip")):
+        item = data.get(kind) or {}
+        url = urlparse(item.get("url", ""))
+        if url.scheme != "https" or url.hostname != WIN_HOST:
+            raise SystemExit(f"windows-release.json: {kind} url must be https://{WIN_HOST}/...")
+        if not url.path.endswith(f"/Glance-{version}-win-x64{suffix}"):
+            raise SystemExit(f"windows-release.json: {kind} file name must match version {version}")
+        if not isinstance(item.get("bytes"), int) or isinstance(item.get("bytes"), bool) or item["bytes"] <= 0:
+            raise SystemExit(f"windows-release.json: {kind} bytes must be a positive integer")
+        if not re.fullmatch(r"[0-9a-f]{64}", item.get("sha256", "")):
+            raise SystemExit(f"windows-release.json: {kind} sha256 must be 64 lowercase hex digits")
+        if set(item["sha256"]) == {"0"} or item["bytes"] < 1_000_000:
+            # Placeholder values: package and upload first, then record the real size and hash.
+            raise SystemExit(f"windows-release.json: {kind} still has placeholder size/SHA-256; "
+                             "run GlanceWin/package.ps1, upload to R2 and fill in the real values")
+        item["size"] = f"{item['bytes'] / 1_000_000:.1f} MB"
+    return data
+
+
+WIN = windows_release()
+WIN_VERSION = WIN["version"]
+
 SNAPSHOT = json.loads((SRC / "public-snapshot.json").read_text(encoding="utf-8"))
 PRICING_FALLBACK = SNAPSHOT["pricing"]
 
@@ -276,6 +311,12 @@ def homepage_schema(lang: str, description: str) -> str:
              "operatingSystem": "macOS 12.3 or later, Apple silicon",
              "softwareVersion": VERSION, "downloadUrl": SITE + DMG,
              "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
+            {"@type": "SoftwareApplication", "@id": SITE + "/#app-windows", "name": "Glance for Windows",
+             "url": SITE + prefix(lang) + "/",
+             "applicationCategory": "MultimediaApplication",
+             "operatingSystem": "Windows 10 version 2004 or later, Windows 11, x64",
+             "softwareVersion": WIN_VERSION, "downloadUrl": WIN["setup"]["url"],
+             "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
         ],
     }
     return '<script type="application/ld+json">' + json.dumps(data, ensure_ascii=False).replace('<', '\\u003c') + '</script>'
@@ -304,7 +345,7 @@ def page_schema(meta: dict, lang: str, base_path: str, title: str, main_html: st
 
 def page(meta: dict, body: str, lang: str, page_paths: set[str]) -> str:
     if '{{HOME_CONTENT}}' in body:
-        body = body.replace('{{HOME_CONTENT}}', render_home(lang, SNAPSHOT, DMG, VERSION, DMG_SIZE, DMG_SHA256))
+        body = body.replace('{{HOME_CONTENT}}', render_home(lang, SNAPSHOT, DMG, VERSION, DMG_SIZE, DMG_SHA256, WIN))
     base_path = meta['path']
     path = prefix(lang) + base_path
     if lang in HOME_META:
@@ -404,6 +445,11 @@ def render(text: str, lang: str) -> str:
         "{{WIDGET_CARDS_HOME}}": widget_cards(lang, 6),
         "{{DMG_SIZE}}": DMG_SIZE, "{{DMG_SHA256}}": DMG_SHA256,
         **price_facts(),
+        "{{WIN_VERSION}}": WIN_VERSION,
+        "{{WIN_SETUP_URL}}": WIN["setup"]["url"], "{{WIN_SETUP_SIZE}}": WIN["setup"]["size"],
+        "{{WIN_SETUP_SHA256}}": WIN["setup"]["sha256"],
+        "{{WIN_ZIP_URL}}": WIN["zip"]["url"], "{{WIN_ZIP_SIZE}}": WIN["zip"]["size"],
+        "{{WIN_ZIP_SHA256}}": WIN["zip"]["sha256"],
     }
     for key, value in replacements.items():
         text = text.replace(key, value)
@@ -630,6 +676,8 @@ def main() -> None:
 /updates/Glance-1.1.3.dmg {DMG} 302
 /download {DMG} 302
 /download/ {DMG} 302
+/download/windows {WIN["setup"]["url"]} 302
+/download/windows-zip {WIN["zip"]["url"]} 302
 /aup /acceptable-use/ 301
 """, encoding="utf-8")
     from content import llms_text

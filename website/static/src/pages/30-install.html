@@ -1,4 +1,4 @@
-<!-- path: /install/ | zh: 下载与安装 | en: Download & install | nav: install | desc: 下载并安装 Glance Preview。Download and install Glance Preview for macOS. -->
+<!-- path: /install/ | zh: 下载与安装 | en: Download & install | nav: install | desc: 下载并安装 Glance（macOS 与 Windows）。Download and install Glance for macOS and Windows. -->
 <article class="doc">
   <div class="narrow">
     <h1 lang="zh">下载与安装</h1><h1 lang="en">Download &amp; install</h1>
@@ -100,6 +100,41 @@
       <h2>Uninstall</h2>
       <p>Quit Glance and drag it from Applications to the Trash. To remove local settings and logs too, delete <code>~/Library/Application Support/Glance</code>. Your account and credits live in the cloud; to delete your account, use Glance → Delete account.</p>
     </div>
+
+    <h2 id="windows" lang="zh">Glance for Windows</h2><h2 id="windows-en" lang="en">Glance for Windows</h2>
+    <p class="updated"><span lang="zh">Glance for Windows {{WIN_VERSION}} · Windows 10 版本 2004 或更新、Windows 11 · 64 位 x64</span><span lang="en">Glance for Windows {{WIN_VERSION}} · Windows 10 version 2004 or later, Windows 11 · 64-bit x64</span></p>
+    <p><a class="btn btn-primary" href="{{WIN_SETUP_URL}}" data-download-cta="install" data-app-version="{{WIN_VERSION}}"><span lang="zh">下载安装程序（{{WIN_SETUP_SIZE}}）</span><span lang="en">Download installer ({{WIN_SETUP_SIZE}})</span></a></p>
+    <p class="hash">SHA-256: {{WIN_SETUP_SHA256}}</p>
+    <p><a href="{{WIN_ZIP_URL}}" data-download-cta="install" data-app-version="{{WIN_VERSION}}"><span lang="zh">便携版 zip（{{WIN_ZIP_SIZE}}）</span><span lang="en">Portable zip ({{WIN_ZIP_SIZE}})</span></a></p>
+    <p class="hash">SHA-256: {{WIN_ZIP_SHA256}}</p>
+
+    <div lang="zh">
+      <h3>安装</h3>
+      <ol>
+        <li>下载 <code>Glance-{{WIN_VERSION}}-win-x64-Setup.exe</code>，双击运行。</li>
+        <li>如果出现「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」。Glance for Windows 目前还没有代码签名，可以用上方的 SHA-256 核对下载是否完整。</li>
+        <li>按安装程序提示完成安装。Glance 按当前用户安装，不需要管理员权限，会添加开始菜单快捷方式。</li>
+        <li>Glance 会出现在任务栏右下角的通知区域。选中任意路径、链接或文件名，按 <kbd>Alt+Q</kbd> 预览；可在「偏好设置」中更改快捷键、开机启动和资源管理器右键菜单。</li>
+        <li>网页、PDF 或 Markdown 无法显示时，按提示安装 Microsoft Edge WebView2 Runtime（Windows 11 已自带）。</li>
+      </ol>
+      <p>不想安装？下载便携版 zip，右键「全部解压缩」，把文件夹放到固定位置后双击 <code>Glance.exe</code>。开机启动会记住这个位置，之后不要移动它。</p>
+      <h3>卸载</h3>
+      <p>在「设置 → 应用 → 已安装的应用」中找到 Glance 并卸载。便携版：在「偏好设置」关闭「随 Windows 启动」和资源管理器右键菜单，从通知区域图标退出 Glance，再删除程序文件夹。如需同时删除设置、历史和登录信息，删除 <code>%APPDATA%\Glance</code> 和 <code>%LOCALAPPDATA%\Glance</code>。</p>
+    </div>
+
+    <div lang="en">
+      <h3>Install</h3>
+      <ol>
+        <li>Download <code>Glance-{{WIN_VERSION}}-win-x64-Setup.exe</code> and double-click it.</li>
+        <li>If Windows shows “Windows protected your PC”, click More info → Run anyway. Glance for Windows isn’t code-signed yet; you can check the download with the SHA-256 above.</li>
+        <li>Follow the installer. Glance installs for your user account without administrator rights and adds a Start menu shortcut.</li>
+        <li>Glance appears in the notification area. Select any path, link or file name and press <kbd>Alt+Q</kbd> to preview it. Change the hotkey, startup and File Explorer menu in Preferences.</li>
+        <li>If web pages, PDFs or Markdown don’t show, install the Microsoft Edge WebView2 Runtime when Glance asks (Windows 11 already has it).</li>
+      </ol>
+      <p>Prefer not to install? Download the portable zip, right-click it → Extract All, put the folder somewhere permanent and double-click <code>Glance.exe</code>. Start with Windows remembers this location, so don’t move the folder later.</p>
+      <h3>Uninstall</h3>
+      <p>Open Settings → Apps → Installed apps, find Glance and uninstall it. Portable copy: in Preferences, turn off Start with Windows and the File Explorer menu, quit Glance from its notification-area icon, then delete the folder. To also remove settings, history and sign-in, delete <code>%APPDATA%\Glance</code> and <code>%LOCALAPPDATA%\Glance</code>.</p>
+    </div>
   </div>
 </article>
 
@@ -113,8 +148,8 @@
       <p>下载免费，看图、图片对比和复制图片文字一直免费。首次打开后有 {{TRIAL_DAYS}} 天完整试用；Glance Pro 是可选的一次性买断（个人版 {{PRO_PERSONAL_CNY}}，1 台 Mac），云端 AI Widget 按点数计费，新账号送 {{SIGNUP_CREDITS}} 点。</p>
       <h3>安装 Glance Preview 安全吗？</h3>
       <p>DMG 使用 Apple Developer ID 签名并经过 Apple 公证，首次打开时 macOS 只需确认一次。也可以用本页的 SHA-256 校验值核对文件。看图不需要账户，也不需要系统权限。</p>
-      <h3>支持 Intel Mac 或 Windows 吗？</h3>
-      <p>不支持。Glance Preview 运行在 Apple 芯片（M 系列）Mac 上，需要 macOS 12.3 或更高版本。</p>
+      <h3>支持 Intel Mac 吗？</h3>
+      <p>Mac 版仅支持 Apple 芯片（M 系列），需要 macOS 12.3 或更高版本。Windows 版可在本页上方下载，支持 Windows 10 版本 2004 或更新、Windows 11 的 64 位 x64 系统。</p>
     </div>
     <div lang="en">
       <h3>Where do I download Glance Preview for Mac?</h3>
@@ -123,8 +158,8 @@
       <p>The download is free, and viewing, comparing images and copying text from images stay free. A {{TRIAL_DAYS}}-day full trial starts when you open the app; Glance Pro is an optional one-time purchase ({{PRO_PERSONAL_USD}} for one Mac) and cloud AI Widgets use credits, with {{SIGNUP_CREDITS}} for new accounts.</p>
       <h3>Is Glance Preview safe to install?</h3>
       <p>The DMG is signed with an Apple Developer ID and notarized by Apple, so macOS asks for one confirmation when you open it. You can also compare the file with the SHA-256 checksum on this page. Viewing needs no account and no system permissions.</p>
-      <h3>Does Glance Preview run on Intel Macs or Windows?</h3>
-      <p>No. It runs on Macs with Apple silicon (M-series) and macOS 12.3 or later.</p>
+      <h3>Does Glance Preview run on Intel Macs?</h3>
+      <p>The Mac version requires Apple silicon (M-series) and macOS 12.3 or later. Glance for Windows is available above for 64-bit x64 Windows 10 version 2004 or later and Windows 11.</p>
     </div>
   </div>
 </section>
