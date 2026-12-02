@@ -9,10 +9,11 @@
 | 项目 | 值 |
 |---|---|
 | 版本 | Glance for Windows **0.1.0**（与 macOS 版本号独立，macOS 当前为 1.x） |
-| 文件 | `Glance-0.1.0-win-x64.zip`（便携版 zip，**不是安装程序**） |
-| 本地路径 | `GlanceWin/dist/Glance-0.1.0-win-x64.zip`（`dist/` 被 Git 忽略，不要提交） |
-| 大小 | 94,749,478 bytes（官网按 `build.py` 的十进制写法显示 **94.7 MB**） |
-| SHA-256 | `35989dff89e81e6d6eb9bfad43fefe968bcb9227b10d9cc2075431aebf00c668` |
+| 文件 | 安装程序 `Glance-0.1.0-win-x64-Setup.exe`（官网主按钮）；便携版 `Glance-0.1.0-win-x64.zip` |
+| 本地路径 | `GlanceWin/dist/`（`dist/` 被 Git 忽略，不要提交） |
+| 线上地址 | `https://downloads.glancepreview.com/windows/<文件名>`（R2 桶 `glance-downloads`，`windows/` 前缀）；官网发行信息在 `website/static/src/windows-release.json` |
+| Setup.exe | 97,475,072 bytes（**97.5 MB**），SHA-256 `757c5336224f1c0b76a5a0edc99141a1e8050a542d2d40ae2ffc7c2c22458c33` |
+| zip | 94,660,837 bytes（**94.7 MB**），SHA-256 `c7b850c1ac1cc12355a930d3b7776089cbd4d2f508c57c32bfe18f165e590626` |
 | 系统要求 | Windows 10 版本 2004（build 19041）或更新、Windows 11；仅 64 位 x64 |
 | 运行时 | 自带 .NET，无需安装；网页 / PDF / Markdown 预览需要 Microsoft Edge WebView2 Runtime（Windows 11 自带） |
 | 签名 | **未做代码签名**：首次运行会出现 SmartScreen「Windows 已保护你的电脑」 |
@@ -161,6 +162,15 @@ git diff --check
 4. 在本文顶部追加一条发行记录（日期、版本、bytes、SHA-256、R2 路径），格式参照 [`release-macos.md`](release-macos.md)。
 
 ## 发行记录
+
+### 2026-12-02 Glance for Windows 0.1.0 上传 R2（官网待部署）
+
+`GlanceWin/package.ps1 -Version 0.1.0` 重新打包（含 Peek 不再回退到上一次选中内容的修复），204 项单元测试通过。上传到 R2 `glance-downloads/windows/`，并从 `downloads.glancepreview.com` 下载核对：
+
+- `Glance-0.1.0-win-x64-Setup.exe`：97,475,072 bytes，SHA-256 `757c5336224f1c0b76a5a0edc99141a1e8050a542d2d40ae2ffc7c2c22458c33`
+- `Glance-0.1.0-win-x64.zip`：94,660,837 bytes，SHA-256 `c7b850c1ac1cc12355a930d3b7776089cbd4d2f508c57c32bfe18f165e590626`
+
+`website/static/src/windows-release.json` 已写入上述数值。官网部署在 Mac 上进行（`build.py` 需要已公证的 DMG）。下方 11-21 记录中的 zip 已被本次替换，未上传过。
 
 ### 2026-11-21 Glance for Windows 0.1.0 打包完成（尚未上线）
 
