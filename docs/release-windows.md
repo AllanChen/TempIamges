@@ -16,7 +16,8 @@
 | 系统要求 | Windows 10 版本 2004（build 19041）或更新、Windows 11；仅 64 位 x64 |
 | 运行时 | 自带 .NET，无需安装；网页 / PDF / Markdown 预览需要 Microsoft Edge WebView2 Runtime（Windows 11 自带） |
 | 签名 | **未做代码签名**：首次运行会出现 SmartScreen「Windows 已保护你的电脑」 |
-| 更新 | 暂无自动更新与安装程序（`PLAN.md` Phase 7，计划用 Velopack） |
+| 安装程序 | `Glance-<版本>-win-x64-Setup.exe`（自定义安装程序 `GlanceWin/src/Glance.Setup`，界面按 Figma「Windows Installer / Install Progress」，基于系统自带的 .NET Framework 4.8，无需额外安装）：按用户安装到 `%LOCALAPPDATA%\Programs\Glance`，无需管理员；开始菜单 / 桌面快捷方式、可选随 Windows 启动、系统「应用」里可卸载（`uninstall.exe`）。更新时会先请正在运行的 Glance 退出，完成后重新打开；取消或失败会撤销全部更改，并说明原因和下一步。静默安装：`Setup.exe --silent`（退出码 0 成功 / 1 失败 / 2 Glance 未关闭）；日志在 `%TEMP%\Glance-Setup.log`。`package.ps1` 会同时产出 Setup.exe 和 zip，不再需要 Inno Setup。官网下载按钮应优先指向 Setup.exe，zip 作为便携版 |
+| 更新 | 暂无自动更新（`PLAN.md` Phase 7） |
 
 重新打包（会先跑单元测试，失败则不打包）：
 

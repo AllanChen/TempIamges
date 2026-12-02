@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using Glance.Core.Logging;
 
@@ -30,12 +29,19 @@ public sealed record ResolverEnvironment(
 public interface IIndexSearch
 {
     IReadOnlyList<string> FindByFileName(string fileName, int limit, CancellationToken cancellationToken);
+
+    /// <summary>Files named "<paramref name="stem"/>…<paramref name="extension"/>" (copy / version variants).</summary>
+    IReadOnlyList<string> FindByFileNamePrefix(string stem, string extension, int limit, CancellationToken cancellationToken) => [];
 }
 
 /// <summary>
 /// Resolves bare filenames / relative paths to files (port of macOS <c>FileNameResolver</c>).
 /// Cascade: cache → quick bounded walk of likely folders (0.5 s) → in parallel, the search
 /// index and a deep bounded walk (1.0 s), cut off at the overall timeout (1.5 s).
+/// The deep walk runs one walker per drive in parallel; each walker takes turns between its
+/// roots, shallowest folders first, so a large user profile can't starve <c>D:\</c>.
+/// Exact names win; when none exist, copy / version variants of the same file
+/// ("clip (1).mp4", "clip - 副本.mp4", "clip_v3.mp4") are returned instead.
 /// Everything runs off the calling thread.
 /// </summary>
 public sealed class FileNameResolver
@@ -59,8 +65,12 @@ public sealed class FileNameResolver
         ".git", ".svn", ".hg", "node_modules", "DerivedData", "build", "dist", ".build", ".dart_tool",
         ".next", ".nuxt", ".cache", "Pods", "bin", "obj", ".vs", ".idea", "packages",
         "AppData", "$Recycle.Bin", "System Volume Information", "Windows", "Program Files",
-        "Program Files (x86)", "ProgramData", "Music", "Videos",
+        "Program Files (x86)", "ProgramData",
     };
+
+    /// <summary>Characters that may start the suffix of a copy / version variant ("clip (1)", "clip_v3").</summary>
+    private const string VariantSeparators = " -_.~(（[【";
+    private const int MaxVariantSuffixLength = 24;
 
     private static readonly string[] ProjectDirectoryNames =
         ["Projects", "Workspace", "Code", "Dev", "work", "src", "repos", @"source\repos"];
@@ -101,29 +111,28 @@ public sealed class FileNameResolver
         var basename = Path.GetFileName(normalized);
         if (basename.Length == 0) return [];
         var suffix = normalized.Contains('\\') ? "\\" + normalized : null;
+        // Variants only for bare names: a relative path pins the exact location.
+        var query = new NameQuery(basename, allowVariants: suffix is null);
 
-        var quick = await Task.Run(() => QuickMatches(normalized, basename, suffix, limit, cancellationToken), cancellationToken);
-        if (quick.Count > 0)
+        var quick = await Task.Run(() => QuickMatches(normalized, query, suffix, limit, cancellationToken), cancellationToken);
+        if (quick.ExactCount > 0)
         {
-            _cache.Store(normalized, quick[0].Path);
-            Log.Info($"FileNameResolver: quick hit for '{Log.Redact(token)}' -> {quick.Count}");
-            return quick;
+            var sortedQuick = Sort(quick.Snapshot().Exact, limit);
+            _cache.Store(normalized, sortedQuick[0].Path);
+            Log.Info($"FileNameResolver: quick hit for '{Log.Redact(token)}' -> {sortedQuick.Count}");
+            return sortedQuick;
         }
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var found = new ConcurrentDictionary<string, FileMatch>(StringComparer.OrdinalIgnoreCase);
-        void Add(IEnumerable<FileMatch> matches)
-        {
-            foreach (var m in matches) found.TryAdd(m.Path, m);
-        }
+        var found = new WalkResult();
+        found.Merge(quick);
 
-        var tasks = new List<Task>
-        {
-            Task.Run(() => Add(DeepMatches(basename, suffix, limit, cts.Token)), cts.Token),
-        };
+        var tasks = DeepRootGroups()
+            .Select(group => Task.Run(() => found.Merge(DeepMatches(group, query, suffix, limit, cts.Token)), cts.Token))
+            .ToList();
         if (_index is not null)
         {
-            tasks.Add(Task.Run(() => Add(IndexMatches(basename, suffix, limit, cts.Token)), cts.Token));
+            tasks.Add(Task.Run(() => found.Merge(IndexMatches(query, suffix, limit, cts.Token)), cts.Token));
         }
 
         var all = Task.WhenAll(tasks);
@@ -134,10 +143,20 @@ public sealed class FileNameResolver
         if (finished == all && all.IsFaulted) Log.Warning($"FileNameResolver: search failed: {all.Exception?.GetBaseException().Message}");
         cancellationToken.ThrowIfCancellationRequested();
 
-        var sorted = Sort(found.Values, limit);
-        Log.Info($"FileNameResolver: '{Log.Redact(token)}' -> {sorted.Count} [{(finished == all ? "completed" : "timeout")}]");
-        if (sorted.Count > 0) _cache.Store(normalized, sorted[0].Path);
-        return sorted;
+        var (exact, variants) = found.Snapshot();
+        var state = finished == all ? "completed" : "timeout";
+        if (exact.Count > 0)
+        {
+            var sorted = Sort(exact, limit);
+            Log.Info($"FileNameResolver: '{Log.Redact(token)}' -> {sorted.Count} [{state}]");
+            _cache.Store(normalized, sorted[0].Path);
+            return sorted;
+        }
+
+        // Variants aren't cached: an exact file with this name, found later, must still win.
+        var similar = Sort(variants, limit);
+        Log.Info($"FileNameResolver: '{Log.Redact(token)}' -> 0 exact, {similar.Count} variant(s) [{state}]");
+        return similar;
     }
 
     /// <summary>Trims quotes/whitespace/trailing punctuation, unifies separators, drops leading ".\".</summary>
@@ -159,63 +178,77 @@ public sealed class FileNameResolver
 
     // ---- quick / deep walks -------------------------------------------------------------
 
-    private List<FileMatch> QuickMatches(string token, string basename, string? suffix, int limit, CancellationToken ct)
+    private WalkResult QuickMatches(string token, NameQuery query, string? suffix, int limit, CancellationToken ct)
     {
-        var matches = new List<FileMatch>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
+        var result = new WalkResult();
         foreach (var candidate in DirectCandidates(token))
         {
-            if (matches.Count >= limit) break;
-            if (MakeMatch(candidate) is { } m && MatchesSuffix(m.Path, suffix) && seen.Add(m.Path)) matches.Add(m);
+            if (result.ExactCount >= limit) break;
+            if (MakeMatch(candidate) is { } m && MatchesSuffix(m.Path, suffix)) result.Add(m, exact: true);
         }
-        if (matches.Count > 0) return Sort(matches, limit);
+        if (result.ExactCount > 0) return result;
 
-        var clock = Stopwatch.StartNew();
-        var visited = 0;
-        foreach (var root in QuickRoots())
-        {
-            if (clock.Elapsed >= QuickBudget || ct.IsCancellationRequested) break;
-            Walk(root, basename, suffix, QuickMaxDepth, limit, clock, QuickBudget, QuickMaxDirectories, ref visited, seen, matches, ct);
-            if (matches.Count >= limit || visited >= QuickMaxDirectories) break;
-        }
-        return Sort(matches, limit);
+        Walk(QuickRoots().ToList(), query, suffix, QuickMaxDepth, limit, QuickBudget, QuickMaxDirectories, result, ct);
+        return result;
     }
 
-    private List<FileMatch> DeepMatches(string basename, string? suffix, int limit, CancellationToken ct)
+    private static WalkResult DeepMatches(IReadOnlyList<string> roots, NameQuery query, string? suffix, int limit, CancellationToken ct)
     {
-        var matches = new List<FileMatch>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var clock = Stopwatch.StartNew();
-        var visited = 0;
-        foreach (var root in DeepRoots())
-        {
-            if (clock.Elapsed >= DeepBudget || ct.IsCancellationRequested) break;
-            Walk(root, basename, suffix, DeepMaxDepth, limit, clock, DeepBudget, DeepMaxDirectories, ref visited, seen, matches, ct);
-            if (matches.Count >= limit || visited >= DeepMaxDirectories) break;
-        }
-        return matches;
+        var result = new WalkResult();
+        Walk(roots, query, suffix, DeepMaxDepth, limit, DeepBudget, DeepMaxDirectories, result, ct);
+        return result;
     }
 
-    private IEnumerable<FileMatch> IndexMatches(string basename, string? suffix, int limit, CancellationToken ct)
+    private WalkResult IndexMatches(NameQuery query, string? suffix, int limit, CancellationToken ct)
     {
-        var paths = _index!.FindByFileName(basename, limit, ct);
-        foreach (var path in paths)
+        var result = new WalkResult();
+        foreach (var path in _index!.FindByFileName(query.Name, limit, ct))
             if (MakeMatch(path) is { } m && MatchesSuffix(m.Path, suffix))
-                yield return m;
+                result.Add(m, exact: true);
+
+        if (result.ExactCount == 0 && query.AllowVariants && !ct.IsCancellationRequested)
+        {
+            foreach (var path in _index.FindByFileNamePrefix(query.Stem, query.Extension, limit, ct))
+                if (query.Classify(Path.GetFileName(path)) == NameMatch.Variant && MakeMatch(path) is { } m)
+                    result.Add(m, exact: false);
+        }
+        return result;
     }
 
-    /// <summary>Breadth-first, newest directories first, bounded by depth, count and time.</summary>
-    private static void Walk(string root, string basename, string? suffix, int maxDepth, int limit,
-        Stopwatch clock, TimeSpan budget, int maxDirectories, ref int visited,
-        HashSet<string> seen, List<FileMatch> matches, CancellationToken ct)
+    /// <summary>
+    /// Breadth-first, newest directories first, bounded by depth, count and time. The roots take
+    /// turns one directory at a time, so every root is searched near the surface before any root
+    /// is searched deep. A directory reachable from several roots is visited once.
+    /// </summary>
+    private static void Walk(IReadOnlyList<string> roots, NameQuery query, string? suffix, int maxDepth, int limit,
+        TimeSpan budget, int maxDirectories, WalkResult result, CancellationToken ct)
     {
-        var queue = new Queue<(string Dir, int Depth)>();
-        queue.Enqueue((root, 0));
-        while (queue.Count > 0 && matches.Count < limit && visited < maxDirectories
+        var queues = new List<Queue<(string Dir, int Depth)>>();
+        foreach (var root in roots)
+        {
+            var q = new Queue<(string Dir, int Depth)>();
+            q.Enqueue((root, 0));
+            queues.Add(q);
+        }
+
+        var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var clock = Stopwatch.StartNew();
+        var visited = 0;
+        var turn = 0;
+        while (queues.Count > 0 && result.ExactCount < limit && visited < maxDirectories
                && clock.Elapsed < budget && !ct.IsCancellationRequested)
         {
+            turn %= queues.Count;
+            var queue = queues[turn];
+            if (queue.Count == 0)
+            {
+                queues.RemoveAt(turn);
+                continue;
+            }
+            turn++;
+
             var (dir, depth) = queue.Dequeue();
+            if (!visitedDirs.Add(TrimDir(dir))) continue;
             visited++;
             var childDirs = new List<(string Path, DateTime Modified)>();
             try
@@ -224,17 +257,14 @@ public sealed class FileNameResolver
                 {
                     if (entry is DirectoryInfo sub)
                     {
-                        if (depth < maxDepth && !SkippedDirectoryNames.Contains(sub.Name))
+                        if (depth < maxDepth && !SkippedDirectoryNames.Contains(sub.Name) && !visitedDirs.Contains(sub.FullName))
                             childDirs.Add((sub.FullName, sub.LastWriteTimeUtc));
+                        continue;
                     }
-                    else if (string.Equals(entry.Name, basename, StringComparison.OrdinalIgnoreCase)
-                             && MatchesSuffix(entry.FullName, suffix)
-                             && !IsBlocked(entry.FullName)
-                             && seen.Add(entry.FullName))
-                    {
-                        matches.Add(new FileMatch(entry.FullName, entry.LastWriteTimeUtc, false));
-                        if (matches.Count >= limit) break;
-                    }
+                    var kind = query.Classify(entry.Name);
+                    if (kind == NameMatch.None || !MatchesSuffix(entry.FullName, suffix) || IsBlocked(entry.FullName)) continue;
+                    result.Add(new FileMatch(entry.FullName, entry.LastWriteTimeUtc, false), kind == NameMatch.Exact);
+                    if (result.ExactCount >= limit) break;
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
@@ -244,6 +274,8 @@ public sealed class FileNameResolver
             foreach (var child in childDirs.OrderByDescending(c => c.Modified)) queue.Enqueue((child.Path, depth + 1));
         }
     }
+
+    private static string TrimDir(string dir) => dir.Length > 3 ? dir.TrimEnd('\\') : dir;
 
     // ---- roots ----------------------------------------------------------------------------
 
@@ -261,6 +293,13 @@ public sealed class FileNameResolver
         roots.Add(_env.Home);
         return Unique(roots);
     }
+
+    /// <summary>Deep roots grouped by drive: one walker per drive, run in parallel.</summary>
+    private List<List<string>> DeepRootGroups() =>
+        DeepRoots()
+            .GroupBy(r => Path.GetPathRoot(r) ?? r, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.ToList())
+            .ToList();
 
     private IEnumerable<string> DeepRoots()
     {
@@ -369,4 +408,87 @@ public sealed class FileNameResolver
 
     private static IEnumerable<string> Unique(IEnumerable<string> paths) =>
         paths.Where(p => !string.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    // ---- name matching / result collection ----------------------------------------------------
+
+    private enum NameMatch { None, Exact, Variant }
+
+    /// <summary>
+    /// The searched filename split into stem and extension. A variant has the same extension and
+    /// a stem that extends the searched one (or is extended by it) after a separator:
+    /// "clip.mp4" ↔ "clip (1).mp4", "clip - 副本.mp4", "clip（复制的 v3）.mp4", "clip_v3.mp4".
+    /// </summary>
+    private sealed class NameQuery
+    {
+        public NameQuery(string name, bool allowVariants)
+        {
+            Name = name;
+            Extension = Path.GetExtension(name);
+            Stem = Extension.Length > 0 ? name[..^Extension.Length] : name;
+            AllowVariants = allowVariants && Extension.Length > 1 && Stem.Trim().Length >= 2;
+        }
+
+        public string Name { get; }
+        public string Stem { get; }
+        public string Extension { get; }
+        public bool AllowVariants { get; }
+
+        public NameMatch Classify(string candidate)
+        {
+            if (string.Equals(candidate, Name, StringComparison.OrdinalIgnoreCase)) return NameMatch.Exact;
+            if (!AllowVariants || !candidate.EndsWith(Extension, StringComparison.OrdinalIgnoreCase)) return NameMatch.None;
+            var stem = candidate[..^Extension.Length];
+            return IsVariantOf(stem, Stem) || IsVariantOf(Stem, stem) ? NameMatch.Variant : NameMatch.None;
+        }
+
+        /// <summary>True when <paramref name="longer"/> is <paramref name="shorter"/> plus a short separated suffix.</summary>
+        private static bool IsVariantOf(string longer, string shorter) =>
+            shorter.Trim().Length >= 2
+            && longer.Length > shorter.Length
+            && longer.Length - shorter.Length <= MaxVariantSuffixLength
+            && longer.StartsWith(shorter, StringComparison.OrdinalIgnoreCase)
+            && VariantSeparators.Contains(longer[shorter.Length]);
+    }
+
+    /// <summary>Thread-safe exact / variant match sets, de-duplicated by path.</summary>
+    private sealed class WalkResult
+    {
+        private const int MaxVariants = 64;
+        private readonly object _lock = new();
+        private readonly Dictionary<string, FileMatch> _exact = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, FileMatch> _variants = new(StringComparer.OrdinalIgnoreCase);
+
+        public int ExactCount
+        {
+            get { lock (_lock) return _exact.Count; }
+        }
+
+        public void Add(FileMatch match, bool exact)
+        {
+            lock (_lock)
+            {
+                if (exact)
+                {
+                    _variants.Remove(match.Path);
+                    _exact.TryAdd(match.Path, match);
+                }
+                else if (_variants.Count < MaxVariants && !_exact.ContainsKey(match.Path))
+                {
+                    _variants.TryAdd(match.Path, match);
+                }
+            }
+        }
+
+        public void Merge(WalkResult other)
+        {
+            var (exact, variants) = other.Snapshot();
+            foreach (var m in exact) Add(m, exact: true);
+            foreach (var m in variants) Add(m, exact: false);
+        }
+
+        public (List<FileMatch> Exact, List<FileMatch> Variants) Snapshot()
+        {
+            lock (_lock) return (_exact.Values.ToList(), _variants.Values.ToList());
+        }
+    }
 }

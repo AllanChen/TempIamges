@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0",
+  "minimumOs": "Windows 10 2004+ · x64",
+  "setup": {
+    "url": "https://downloads.glancepreview.com/windows/Glance-0.1.0-win-x64-Setup.exe",
+    "bytes": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "zip": {
+    "url": "https://downloads.glancepreview.com/windows/Glance-0.1.0-win-x64.zip",
+    "bytes": 1,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  }
+}

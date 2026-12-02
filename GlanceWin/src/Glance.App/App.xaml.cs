@@ -107,8 +107,10 @@ public partial class App : Application
 
         _instance.ArgumentsReceived += (_, args) => Dispatcher.BeginInvoke(() =>
         {
+            // Setup asks the running copy to quit before it replaces the files (it may ask to save edits first).
+            if (args.Any(a => a.Equals("--quit", StringComparison.OrdinalIgnoreCase))) _ = QuitAsync();
             // Launching Glance again with nothing to open brings Home forward (macOS Dock reopen).
-            if (args.Length == 0) _shell?.ShowHome();
+            else if (args.Length == 0) _shell?.ShowHome();
             else HandleArguments(args);
         });
         _instance.StartListening();

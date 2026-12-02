@@ -28,6 +28,8 @@
   <div id="mode">Checking Figma mode…</div>
   <button id="open-peek-overflow" class="generate-screens featured">查看六张图片 · Peek Mini</button>
   <button id="open-shizuka-guide" class="generate-screens featured">生成 / 打开 Shizuka 设计规范</button>
+  <button id="generate-installer-progress" class="generate-screens featured">Generate Windows Install Progress</button>
+  <div class="hint">Windows 安装程序的自定义安装进度：准备安装、安装中 42%、更新正在运行的 Glance、取消前确认、安装完成（Alt + Q 提示）、安装失败（原因 + 下一步 + 重试），以及进度条各状态和规范。浅色，使用 GlanceWin 配色。</div>
   <button id="generate-pro-options" class="generate-screens featured">Generate Pro Entry Layout Options (A–E)</button>
   <div class="hint">同一个首页窗口里的 5 种「升级 Pro」入口布局：A 内容列里的卡片、B 在按钮行里、C 标题栏胶囊、D 最近列里的卡片、E 底部细条。</div>
   <button id="generate-pro-upgrade-entry" class="generate-screens featured">Generate Pro Upgrade Button (Home, centered)</button>
@@ -246,6 +248,10 @@
     document.getElementById('generate-task-running-motion').onclick = () => {
       status.textContent = 'Building Task Running Motion...';
       parent.postMessage({ pluginMessage: { type: 'generate-task-running-motion' } }, '*');
+    };
+    document.getElementById('generate-installer-progress').onclick = () => {
+      status.textContent = 'Building Windows Install Progress...';
+      parent.postMessage({ pluginMessage: { type: 'generate-installer-progress' } }, '*');
     };
     document.getElementById('generate-toast').onclick = () => {
       status.textContent = 'Building Toast...';

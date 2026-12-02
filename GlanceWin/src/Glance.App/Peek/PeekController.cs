@@ -32,7 +32,6 @@ internal sealed class PeekController
     private bool _isLoading;
     private bool _isTogglePending;
     private string? _activeSelection;
-    private string? _lastSelectedText;
     private string? _sourceApp;
 
     public PeekController(SettingsStore settings, HotkeyService hotkeys, SelectionReader reader,
@@ -147,17 +146,15 @@ internal sealed class PeekController
                 var result = await _reader.ReadAsync(allowClipboard);
                 if (id != _requestId) return;
 
+                // Never fall back to an earlier selection: when the current one can't be read,
+                // previewing the previous file looks like a stale result (macOS parity: clipboard
+                // fallback, then "No text selected").
                 text = result?.Text;
-                if (!string.IsNullOrWhiteSpace(text))
+                if (string.IsNullOrWhiteSpace(text))
                 {
-                    _lastSelectedText = text;
+                    Log.Info($"Peek: could not read the selection in '{_sourceApp ?? "unknown app"}'");
                 }
-                else if (!string.IsNullOrWhiteSpace(_lastSelectedText))
-                {
-                    Log.Info("Peek: no selection — using the last selection");
-                    text = _lastSelectedText;
-                }
-                else if (allowClipboard)
+                if (string.IsNullOrWhiteSpace(text) && allowClipboard)
                 {
                     text = (await _reader.ReadClipboardAsync())?.Text;
                     if (id != _requestId) return;

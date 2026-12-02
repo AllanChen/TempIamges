@@ -72,6 +72,53 @@ public sealed class SearchAndHistoryTests : IDisposable
     }
 
     [Fact]
+    public async Task ResolverReachesExtraRootBehindBusyHome()
+    {
+        // Regression: "城市背后01_路边大树的根.mp4" lived in D:\side_project but the sequential deep
+        // walk spent its whole budget in the user profile and never reached D:\.
+        var home = Path.Combine(_dir, "home");
+        for (var i = 0; i < 400; i++) Directory.CreateDirectory(Path.Combine(home, "Projects", $"p{i}", "a", "b"));
+        var extra = Path.Combine(_dir, "drive");
+        var target = Path.Combine(Directory.CreateDirectory(Path.Combine(extra, "side_project")).FullName, "城市背后01_路边大树的根.mp4");
+        await File.WriteAllBytesAsync(target, [1]);
+        var videos = Path.Combine(Directory.CreateDirectory(Path.Combine(home, "Videos")).FullName, "clip.mp4");
+        await File.WriteAllBytesAsync(videos, [1]);
+
+        var env = new ResolverEnvironment(home, Path.Combine(home, "Desktop"), Path.Combine(home, "Documents"),
+            Path.Combine(home, "Downloads"), [extra]);
+        var resolver = new FileNameResolver(env, new FilenameCache(Path.Combine(_dir, "c.json")), index: null);
+
+        Assert.Equal(target, Assert.Single(await resolver.ResolveAsync("城市背后01_路边大树的根.mp4")).Path);
+        Assert.Equal(videos, Assert.Single(await resolver.ResolveAsync("clip.mp4")).Path);
+    }
+
+    [Fact]
+    public async Task ResolverFallsBackToCopyVariantsOnlyWithoutExactMatch()
+    {
+        var home = Path.Combine(_dir, "home");
+        var desktop = Directory.CreateDirectory(Path.Combine(home, "Desktop")).FullName;
+        foreach (var name in new[] { "城市背后01_路边大树的根（复制的 v3）.mp4", "roots - 副本.mp4", "roots (1).mp4",
+                     "roots_v3.mp4", "rootsy.mp4", "roots (1).mov", "exact.png", "exact (2).png" })
+            await File.WriteAllBytesAsync(Path.Combine(desktop, name), [1]);
+
+        var env = new ResolverEnvironment(home, desktop, Path.Combine(home, "Documents"), Path.Combine(home, "Downloads"), []);
+        var resolver = new FileNameResolver(env, new FilenameCache(Path.Combine(_dir, "c.json")), index: null);
+
+        var copy = await resolver.ResolveAsync("城市背后01_路边大树的根.mp4");
+        Assert.Equal("城市背后01_路边大树的根（复制的 v3）.mp4", Path.GetFileName(Assert.Single(copy).Path));
+
+        var roots = (await resolver.ResolveAsync("roots.mp4")).Select(m => Path.GetFileName(m.Path)).Order(StringComparer.Ordinal).ToList();
+        Assert.Equal(["roots (1).mp4", "roots - 副本.mp4", "roots_v3.mp4"], roots);
+
+        // The selection names the copy, the folder only has the original.
+        var original = await resolver.ResolveAsync("exact (5).png");
+        Assert.Equal("exact.png", Path.GetFileName(Assert.Single(original).Path));
+
+        var exact = await resolver.ResolveAsync("exact.png");
+        Assert.Equal("exact.png", Path.GetFileName(Assert.Single(exact).Path));
+    }
+
+    [Fact]
     public void HistoryKeepsResolvedItemsNewestFirstWithoutDuplicates()
     {
         var path = Path.Combine(_dir, "history.json");

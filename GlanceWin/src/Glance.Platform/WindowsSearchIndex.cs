@@ -17,8 +17,25 @@ public sealed class WindowsSearchIndex : IIndexSearch
     {
         if (string.IsNullOrWhiteSpace(fileName)) return [];
         var escaped = fileName.Replace("'", "''");
-        var sql = $"SELECT TOP {Math.Clamp(limit, 1, 200)} System.ItemPathDisplay FROM SystemIndex " +
-                  $"WHERE SCOPE='file:' AND System.FileName = '{escaped}'";
+        return Query($"SELECT TOP {Math.Clamp(limit, 1, 200)} System.ItemPathDisplay FROM SystemIndex " +
+                     $"WHERE SCOPE='file:' AND System.FileName = '{escaped}'", cancellationToken);
+    }
+
+    /// <summary>"stem…ext" names; the resolver decides which of them are real copy / version variants.</summary>
+    public IReadOnlyList<string> FindByFileNamePrefix(string stem, string extension, int limit, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(stem)) return [];
+        var pattern = EscapeLike(stem) + "%" + EscapeLike(extension);
+        return Query($"SELECT TOP {Math.Clamp(limit * 2, 1, 200)} System.ItemPathDisplay FROM SystemIndex " +
+                     $"WHERE SCOPE='file:' AND System.FileName LIKE '{pattern}'", cancellationToken);
+    }
+
+    /// <summary>LIKE wildcards are literal inside brackets; quotes are doubled.</summary>
+    private static string EscapeLike(string value) =>
+        value.Replace("[", "[[]").Replace("%", "[%]").Replace("_", "[_]").Replace("'", "''");
+
+    private static List<string> Query(string sql, CancellationToken cancellationToken)
+    {
         var results = new List<string>();
         try
         {

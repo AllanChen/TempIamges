@@ -105,6 +105,8 @@ assert.ok(uiSource.indexOf('<button id="generate-widget-task-running-study"') < 
   'Widget task running study action must be visible near the top of the plugin');
 assert.ok(uiSource.indexOf('<button id="generate-widget-text-result-window"') < uiSource.indexOf('<label for="reference">'),
   'Widget text result side-window action must be visible near the top of the plugin');
+assert.ok(uiSource.indexOf('<button id="generate-installer-progress"') < uiSource.indexOf('<label for="reference">'),
+  'the installer progress button must be in the featured list');
 assert.ok(uiSource.indexOf('<button id="generate-pro-options"') < uiSource.indexOf('<label for="reference">'),
   'Pro entry layout options action must be visible near the top of the plugin');
 assert.ok(uiSource.indexOf('<button id="generate-pro-upgrade-entry"') < uiSource.indexOf('<label for="reference">'),
@@ -1262,6 +1264,37 @@ const names = [
   assert.ok(motionStages[0].reactions && motionStages[0].reactions.length === 2, 'loop + click-through reactions');
   await figma.ui.onmessage({ type: 'generate-task-running-motion' });
   assert.equal(page.children.length, beforeMotion + 1, 'motion regeneration is idempotent');
+  const beforeInstaller = page.children.length;
+  await figma.ui.onmessage({ type: 'generate-installer-progress' });
+  const installer = page.children.find(child => child.name === 'Windows Installer / Install Progress');
+  assert.ok(installer, 'the installer progress board must be generated');
+  const installerScreens = installer.children.filter(child => child.name.startsWith('Installer / '));
+  assert.deepEqual(Array.from(installerScreens.map(screen => screen.name)), ['Installer / 01 Ready', 'Installer / 02 Installing',
+    'Installer / 03 Updating', 'Installer / 04 Cancel Confirm', 'Installer / 05 Done', 'Installer / 06 Failed']);
+  for (const screen of installerScreens) {
+    assert.equal(screen.width, 560, screen.name + ': window width');
+    assert.equal(screen.height, 392, screen.name + ': window height');
+    const footer = screen.findOne(child => child.name === '99 / Footer');
+    assert.equal(footer.y + footer.height, 392, screen.name + ': footer sits at the bottom');
+    for (const btn of footer.findAll(child => child.name.startsWith('Button / '))) {
+      const label = btn.findOne(child => child.name === 'Label');
+      assert.equal(label.width, btn.width, screen.name + ': button label spans the button');
+      assert.equal(label.height, btn.height, screen.name + ': button label spans the button height');
+      assert.equal(label.textAlignVertical, 'CENTER');
+      assert.equal(label.textAlignHorizontal, 'CENTER');
+      assert.ok(btn.x + btn.width <= 560 - 24, screen.name + ': buttons keep the 24 pt edge');
+    }
+  }
+  const installingBar = installer.findOne(child => child.name === 'Installer / 02 Installing').findOne(child => child.name === 'Progress Bar');
+  assert.equal(installingBar.findOne(child => child.name === 'Fill').width, Math.round(480 * .42), 'the bar matches 42%');
+  const failed = installer.findOne(child => child.name === 'Installer / 06 Failed');
+  assert.ok(failed.findOne(child => child.name === 'Button / Retry'), 'failure offers Retry');
+  assert.ok(failed.findOne(child => child.name === 'Button / Choose folder…'), 'failure offers another folder');
+  assert.ok(/Nothing was changed/.test(failed.findOne(child => child.name === 'Subtitle').characters), 'failure says what state the PC is in');
+  assert.ok(installer.findOne(child => child.name === 'Installer / 04 Cancel Confirm').findOne(child => child.name === 'Button / Keep installing'));
+  await figma.ui.onmessage({ type: 'generate-installer-progress' });
+  assert.equal(page.children.length, beforeInstaller + 1, 'installer regeneration is idempotent');
+  installer.remove();
   const beforeToast = page.children.length;
   await figma.ui.onmessage({ type: 'generate-toast' });
   const toastBoard = page.children.find(child => child.name === 'Toast');

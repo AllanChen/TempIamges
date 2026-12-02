@@ -17,6 +17,25 @@ If the plugin reports `Switch to Design Mode`, use the toolbar mode toggle or
 
 ## Generate
 
+### Design the Windows install progress
+
+In Figma **Design Mode** (`Shift+D`), open **Glance UI Builder** and click
+**Generate Windows Install Progress**. It adds the light board `Windows Installer / Install Progress` (GlanceWin
+palette from `Tokens.xaml`), with the custom Setup window (560 × 392) in six states:
+
+- **01 Ready**: install folder with Change…, desktop shortcut / start with Windows options, space needed vs. free.
+- **02 Installing**: step name and percentage, the bar, a detail line (files copied), and three steps
+  (check space, copy files, create shortcuts) with done / active / waiting markers. Cancel only.
+- **03 Updating**: an info notice that Setup is closing the running Glance and reopens it; settings, history and
+  sign-in are kept; an indeterminate bar while Glance quits.
+- **04 Cancel Confirm**: Cancel asks first; stopping undoes the files already copied.
+- **05 Done**: the bar turns green, a check joins the icon, the Alt + Q tip, and "Open Glance now".
+- **06 Failed**: what failed (not enough space on C:), why (needs 182 MB, 41 MB free), what to do next, "Nothing was
+  changed on your PC", Retry, Choose folder… and Copy error details.
+
+Below them: every progress bar state (indeterminate, 0%, 42%, done, failed) and a spec. Implemented by the custom
+installer `GlanceWin/src/Glance.Setup` (same coordinates). Rerunning selects the existing board.
+
 ### Choose where the Pro entry goes on the Home window
 
 In Figma **Design Mode** (`Shift+D`), open **Glance UI Builder** and click

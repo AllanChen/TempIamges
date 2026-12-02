@@ -13,4 +13,8 @@
     <ProjectReference Include="..\..\src\Glance.Core\Glance.Core.csproj" />
     <ProjectReference Include="..\..\src\Glance.Platform\Glance.Platform.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Glance.Setup targets .NET Framework 4.8; its WPF-free engine is compiled in here to be tested. -->
+    <Compile Include="..\..\src\Glance.Setup\Engine\*.cs" LinkBase="SetupEngine" />
+  </ItemGroup>
 </Project>
