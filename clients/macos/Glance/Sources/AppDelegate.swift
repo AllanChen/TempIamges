@@ -22,6 +22,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private var historyWindow: HistoryWindow?
     private var homeWindow: HomeWindow?
     private var widgetTaskCenterWindow: WidgetTaskCenterWindow?
+    private let recentCopiedFiles = RecentCopiedFiles()
     private var fileNameResolver: FileNameResolver?
     private var imageInspectWindow: ImageInspectWindow?
     /// Independent Image Inspect windows that show saved captures. They live
@@ -83,6 +84,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         // Read before checkPermissions(), whose Peek migration marks the install as set up.
         let isFirstRun = Preferences.shared.consumeFirstRun()
         checkPermissions()
+        updateCopiedFileMonitoring()
         firstRunGuidePending = isFirstRun && !PermissionManager.shared.canUsePeek
             && !Preferences.shared.permissionSetupDismissed
         // As a regular (Dock/Cmd-Tab) app, a fresh launch with no window would
@@ -165,6 +167,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        recentCopiedFiles.setEnabled(false)
         keyboardMonitor?.stopMonitoring()
         NSAppleEventManager.shared().removeEventHandler(
             forEventClass: AEEventClass(kInternetEventClass),
@@ -544,20 +547,43 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                                   anchor: activeAnchor)
         }
         let detector = pathDetector ?? PathDetector()
+        let resolver = fileNameResolver
+        let history = recentCopiedFiles
         DispatchQueue.global(qos: .userInitiated).async {
-            let hits = detector.detectAll(selected, contextDirectories: contextDirectories)
+            var hits = detector.detectAll(selected, contextDirectories: contextDirectories)
+            var matchedURLs: [URL] = []
+            if !hits.contains(where: { $0.url != nil }),
+               let query = CopiedFilenameSearch.query(for: selected) {
+                let copied = history.snapshot()
+                matchedURLs = CopiedFilenameSearch.candidates(query: query, copied: copied,
+                                                             context: contextDirectories, accepts: detector.supportsExtension)
+                if !matchedURLs.isEmpty {
+                    if !CopiedFilenameSearch.isClear(matchedURLs, query: query), let resolver {
+                        let indexed = resolver.indexedCandidates(for: query).filter { detector.supportsExtension($0.pathExtension) }
+                        matchedURLs = CopiedFilenameSearch.ranked(matchedURLs + indexed, query: query)
+                    }
+                    hits = matchedURLs.map { detector.localKind(for: $0.path) }
+                } else if !copied.isEmpty, hits.isEmpty, !query.contains(" ") {
+                    // The normal token detector skips short names such as “终稿”.
+                    hits = [.unresolvedFilename(query)]
+                }
+            }
+            let detected = hits
+            let candidates = matchedURLs
             DispatchQueue.main.async { [weak self] in
                 guard let self, requestID == self.activeRequestID else { return }
-                detector.classifyRemoteLinks(hits) { [weak self] classified in
-                    self?.previewDetectedPaths(classified, selected: selected, anchor: anchor,
-                                               requestID: requestID, contextDirectories: contextDirectories)
+                let hints = Dictionary(candidates.map { ($0.absoluteString, Self.disambiguationHint(for: $0)) },
+                                       uniquingKeysWith: { first, _ in first })
+                detector.classifyRemoteLinks(detected) { [weak self] classified in
+                    self?.previewDetectedPaths(classified, selected: selected, anchor: anchor, requestID: requestID,
+                                               contextDirectories: contextDirectories, hints: hints)
                 }
             }
         }
     }
 
     private func previewDetectedPaths(_ allHits: [DetectedPath], selected: String, anchor: CGPoint,
-                                      requestID: UInt64, contextDirectories: [URL]) {
+                                      requestID: UInt64, contextDirectories: [URL], hints: [String: String] = [:]) {
         guard requestID == activeRequestID else { return }
         // A bare name selected in a terminal names a file in its working
         // directory (`ls` output): resolve it in the closest folder that has it
@@ -610,7 +636,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                 directOpen(resolved[0])
                 return
             }
-            loadAndShowMedia(paths: resolved, at: anchor, requestID: requestID)
+            loadAndShowMedia(paths: resolved, at: anchor, requestID: requestID, hints: hints)
             return
         }
 
@@ -1239,7 +1265,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         errorTooltip?.show(message: message, at: position)
     }
 
+    private func updateCopiedFileMonitoring() {
+        recentCopiedFiles.setEnabled(Preferences.shared.peekEnabled && Preferences.shared.readClipboard)
+    }
+
     @objc private func preferencesChanged() {
+        updateCopiedFileMonitoring()
         if !Preferences.shared.peekEnabled {
             previewModeDeactivated()
         }

@@ -201,7 +201,26 @@ final class FileNameResolver {
         return parseMdfindOutput(output, limit: limit)
     }
 
-    #if MAS
+    /// Supplement ambiguous nearby matches with the name index, without traversing
+    /// the home directory or caching one arbitrarily chosen result for a fragment.
+    func indexedCandidates(for fragment: String) -> [URL] {
+        let name = Self.spotlightEscaped(fragment)
+        let predicates = [
+            "kMDItemFSName == \"\(name)\"cd || kMDItemFSName == \"\(name).*\"cd",
+            "kMDItemFSName == \"*\(name)*\"cd"
+        ]
+        var urls: [URL] = []
+        for predicate in predicates {
+            #if MAS
+            let output = self.runSpotlight(predicate, in: UserHome.path, limit: 24)
+            #else
+            let output = self.runMdfind(arguments: ["-onlyin", UserHome.path, predicate])
+            #endif
+            urls += self.parseMdfindOutput(output, limit: 24).map(\.url)
+        }
+        return urls.filter { !$0.hasDirectoryPath }
+    }
+
     /// Escapes a file name for a Spotlight query string literal.
     private static func spotlightEscaped(_ name: String) -> String {
         name.replacingOccurrences(of: "\\", with: "\\\\")
@@ -211,6 +230,7 @@ final class FileNameResolver {
 
     /// The sandbox can't launch `/usr/bin/mdfind`, so run the same Spotlight
     /// query in-process. Returns one path per line, like mdfind.
+    #if MAS
     private func runSpotlight(_ queryString: String, in scope: String, limit: Int) -> String? {
         guard let query = MDQueryCreate(kCFAllocatorDefault, queryString as CFString, nil, nil) else {
             Logger.info("FileNameResolver: Spotlight rejected the query")
