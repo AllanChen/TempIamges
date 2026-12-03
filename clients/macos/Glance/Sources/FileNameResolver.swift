@@ -58,7 +58,8 @@ final class FileNameResolver {
             return
         }
 
-        if let cachedURL = FilenameCache.shared.lookup(token: normalizedToken) {
+        // A cached bare name identifies only one of potentially many projects.
+        if normalizedToken.contains("/"), let cachedURL = FilenameCache.shared.lookup(token: normalizedToken) {
             Logger.info("FileNameResolver: cache hit for '\(Logger.redact(token))'")
             completion([Match(url: cachedURL, lastModified: nil,
                               isInUserHome: cachedURL.path.hasPrefix(UserHome.path))])
@@ -76,7 +77,7 @@ final class FileNameResolver {
 
             let quickMatches = self.quickFilesystemMatches(token: normalizedToken, limit: limit)
             if !quickMatches.isEmpty {
-                if let best = quickMatches.first {
+                if normalizedToken.contains("/"), let best = quickMatches.first {
                     FilenameCache.shared.store(token: normalizedToken, url: best.url)
                 }
                 Logger.info("FileNameResolver: quick hit for '\(Logger.redact(token))' -> \(quickMatches.count)")
@@ -169,7 +170,7 @@ final class FileNameResolver {
         let sorted = deduplicateAndSort(matches: matches, limit: limit)
         Logger.info("FileNameResolver: '\(Logger.redact(token))' -> \(sorted.count) [\(reason)]")
 
-        if let best = sorted.first {
+        if token.contains("/"), let best = sorted.first {
             FilenameCache.shared.store(token: token, url: best.url)
         }
         resolution.completion(sorted)

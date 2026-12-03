@@ -376,6 +376,7 @@ final class HistoryWindow: NSWindow, NSWindowDelegate {
     }
 
     private static func downsampledImage(at url: URL, maxPixel: Int = 720) -> CGImage? {
+        if let svg = SVGPreview.thumbnail(at: url, maxPixelSize: maxPixel) { return svg.bitmap }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

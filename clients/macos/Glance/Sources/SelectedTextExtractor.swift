@@ -5,23 +5,41 @@ import CoreGraphics
 struct SelectionResult {
     let text: String
     let bounds: CGRect?  // AX screen coords (top-left origin, y-down). nil when unavailable.
-    /// Folders the selection most likely refers to, closest first: the source
-    /// window's folder (Terminal.app and Ghostty publish a tab's working
-    /// directory as its proxy document; editors publish the open file), then
-    /// the working directories of the user's shells. Bare file names resolve here.
+    /// The source window's folder, or plausible shell directories if the
+    /// window supplies none. Multiple shell candidates have equal authority.
     var contextDirectories: [URL] = []
 }
 
 /// Working directories of the user's interactive shells, read from the process
 /// table (the user's own processes need no permission). This covers terminals
 /// that publish no window folder (VS Code, Cursor, iTerm2, Warp): shells started
-/// by the source app come first, then the most recently started.
+/// by the source app are preferred. Shells outside that app are considered
+/// only when the selection's prompt independently identifies their directory.
 enum ShellDirectories {
     private static let shellNames: Set<String> = [
         "zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "nu", "pwsh", "xonsh", "elvish"
     ]
 
-    static func candidates(sourcePID: pid_t?, limit: Int = 8) -> [URL] {
+    /// Directory field in the nearest user@host shell prompt above the selection.
+    static func promptDirectory(in precedingText: String) -> String? {
+        for line in precedingText.components(separatedBy: .newlines).reversed() {
+            let fields = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
+            guard fields.count == 2, fields[0].contains("@"),
+                  let marker = fields[1].range(of: #"\s[%$#](?:\s|$)"#, options: .regularExpression) else { continue }
+            return String(fields[1][..<marker.lowerBound])
+        }
+        return nil
+    }
+
+    static func candidates(sourcePID: pid_t?, prompt: String? = nil) -> [URL] {
+        guard let sourcePID else { return [] }
+        if let prompt, prompt.hasPrefix("/") || prompt == "~" || prompt.hasPrefix("~/") {
+            let path = UserHome.expandingTilde(prompt)
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue {
+                return [URL(fileURLWithPath: path, isDirectory: true)]
+            }
+        }
         let capacity = proc_listallpids(nil, 0)
         guard capacity > 0 else { return [] }
         var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
@@ -53,17 +71,28 @@ enum ShellDirectories {
         // Interactive shells only: a controlling terminal rules out scripts' shells.
         let shells = processes.filter { shellNames.contains($0.value.name) && $0.value.hasTerminal }
             .map { entry in (pid: entry.key, process: entry.value,
-                             own: sourcePID.map { isDescendant(entry.key, of: $0) } ?? false) }
+                             own: isDescendant(entry.key, of: sourcePID)) }
             .sorted { $0.own != $1.own ? $0.own : $0.process.started > $1.process.started }
 
-        var seen = Set<String>()
-        var directories: [URL] = []
-        for shell in shells {
-            guard let path = workingDirectory(of: shell.pid), seen.insert(path).inserted else { continue }
-            directories.append(URL(fileURLWithPath: path, isDirectory: true))
-            if directories.count >= limit { break }
+        let folders = shells.compactMap { shell -> (URL, Bool)? in
+            guard shell.own || prompt != nil, let path = workingDirectory(of: shell.pid) else { return nil }
+            return (URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL, shell.own)
         }
-        return directories
+        return matchingDirectories(folders, prompt: prompt)
+    }
+
+    static func matchingDirectories(_ folders: [(URL, Bool)], prompt: String?) -> [URL] {
+        var own: [URL] = []
+        var other: [URL] = []
+        for (directory, belongsToSource) in folders {
+            if let prompt, directory.lastPathComponent != prompt && !directory.path.hasSuffix("/" + prompt) { continue }
+            if belongsToSource {
+                if !own.contains(directory) { own.append(directory) }
+            } else if prompt != nil, !other.contains(directory) {
+                other.append(directory)
+            }
+        }
+        return own.isEmpty ? other : own
     }
 
     private static func workingDirectory(of pid: pid_t) -> String? {
@@ -111,7 +140,14 @@ class SelectedTextExtractor {
 
             Logger.info("SelectedTextExtractor: AX yielded nothing or timed out, trying clipboard")
 
-            if let clipboardResult = self.readViaClipboard() {
+            if var selection = self.readViaClipboard() {
+                if let pid {
+                    let app = AXUIElementCreateApplication(pid)
+                    AXUIElementSetMessagingTimeout(app, 0.15)
+                    selection.contextDirectories = self.readContextDirectory(element: app).map { [$0] }
+                        ?? ShellDirectories.candidates(sourcePID: pid)
+                }
+                let clipboardResult = selection
                 DispatchQueue.main.async { completion(clipboardResult) }
                 return
             }
@@ -193,12 +229,30 @@ class SelectedTextExtractor {
         let bounds = readSelectionBounds(element: element)
         var sourcePID: pid_t = 0
         let window = readContextDirectory(element: element)
-        let shells = ShellDirectories.candidates(
-            sourcePID: AXUIElementGetPid(element, &sourcePID) == .success ? sourcePID : fromPID)
-        var contexts = window.map { [$0] } ?? []
-        contexts += shells.filter { $0 != window }
-        Logger.info("SelectedTextExtractor: AX selected='\(Logger.redact(trimmed))' bounds=\(bounds.map { "\($0)" } ?? "nil") context=\(window == nil ? "none" : "window") + \(shells.count) shell dir(s)")
+        let pid = AXUIElementGetPid(element, &sourcePID) == .success ? sourcePID : fromPID
+        let contexts = window.map { [$0] } ?? ShellDirectories.candidates(sourcePID: pid, prompt: promptDirectory(element: element, selected: text))
+        Logger.info("SelectedTextExtractor: AX selection context=\(window == nil ? "shell" : "window") (\(contexts.count) directories)")
         return SelectionResult(text: trimmed, bounds: bounds, contextDirectories: contexts)
+    }
+
+    private func promptDirectory(element: AXUIElement, selected: String) -> String? {
+        guard let range = selectedRange(element), range.location > 0 else { return nil }
+        let length = min(range.location, 4096)
+        var preceding = CFRange(location: range.location - length, length: length)
+        guard let parameter = AXValueCreate(.cfRange, &preceding) else { return nil }
+        var raw: CFTypeRef?
+        if AXUIElementCopyParameterizedAttributeValue(element, kAXStringForRangeParameterizedAttribute as CFString,
+                                                     parameter, &raw) == .success, let text = raw as? String {
+            return ShellDirectories.promptDirectory(in: text)
+        }
+        // Some terminals expose the text and selection offsets but no range
+        // reader. Verify those offsets refer to this selection before using them.
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &raw) == .success,
+              let contents = raw as? NSString, range.location <= contents.length,
+              range.length <= contents.length - range.location,
+              contents.substring(with: NSRange(location: range.location, length: range.length)) == selected else { return nil }
+        let before = contents.substring(with: NSRange(location: preceding.location, length: preceding.length))
+        return ShellDirectories.promptDirectory(in: before)
     }
 
     /// The selection's window `AXDocument` as a folder. Runs on the AX read queue.
@@ -214,14 +268,20 @@ class SelectedTextExtractor {
         guard let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
         var document: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window as! AXUIElement, kAXDocumentAttribute as CFString,
-                                            &document) == .success,
-              let raw = document as? String, let url = URL(string: raw), url.isFileURL else { return nil }
+                                            &document) == .success else { return nil }
+        let url: URL?
+        if let raw = document as? String {
+            url = raw.hasPrefix("/") ? URL(fileURLWithPath: raw) : URL(string: raw)
+        } else {
+            url = document as? URL
+        }
+        guard let url, url.isFileURL else { return nil }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else { return nil }
         return (isDirectory.boolValue ? url : url.deletingLastPathComponent()).standardizedFileURL
     }
 
-    private func readSelectionBounds(element: AXUIElement) -> CGRect? {
+    private func selectedRange(_ element: AXUIElement) -> CFRange? {
         var rangeRef: CFTypeRef?
         let rangeResult = AXUIElementCopyAttributeValue(
             element,
@@ -238,7 +298,11 @@ class SelectedTextExtractor {
             return nil
         }
 
-        var rangeForParam = range
+        return range
+    }
+
+    private func readSelectionBounds(element: AXUIElement) -> CGRect? {
+        guard var rangeForParam = selectedRange(element) else { return nil }
         guard let rangeAxValue = AXValueCreate(.cfRange, &rangeForParam) else {
             return nil
         }

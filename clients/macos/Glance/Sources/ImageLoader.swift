@@ -580,10 +580,13 @@ class ImageLoader {
         }
     }
 
-    /// Decode with NSImage first (ImageIO plus native SVG support), then ask
-    /// Quick Look for a bitmap representation. The fallback covers formats
-    /// whose decoders live in macOS or an installed Quick Look extension,
-    /// including many camera RAW and design formats.
+    private static func decodeFileImage(at url: URL, maxPixel: Int?) -> NSImage? {
+        if let maxPixel, let svg = SVGPreview.thumbnail(at: url, maxPixelSize: maxPixel) {
+            return NSImage(cgImage: svg.bitmap, size: svg.size)
+        }
+        return decodeWithImageIO(from: url, maxPixel: maxPixel) ?? NSImage(contentsOf: url)
+    }
+
     /// Decodes an image with ImageIO on the calling thread, which must not be the
     /// main thread. `NSImage(contentsOf:)` is lazy: it returns at once and the
     /// real decode happens the first time the image is drawn — on the main
@@ -638,7 +641,7 @@ class ImageLoader {
                 return
             }
             self.loadSemaphore.wait()
-            let image = Self.decodeWithImageIO(from: url, maxPixel: maxPixel) ?? NSImage(contentsOf: url)
+            let image = Self.decodeFileImage(at: url, maxPixel: maxPixel)
             self.loadSemaphore.signal()
             if let image {
                 completion(image)
@@ -686,8 +689,7 @@ class ImageLoader {
             guard let self else { completion(nil); return }
             if let cachedURL {
                 DispatchQueue.global(qos: .userInitiated).async {
-                    guard let image = Self.decodeWithImageIO(from: cachedURL, maxPixel: fullResolution ? nil : 800)
-                            ?? NSImage(contentsOf: cachedURL) else {
+                    guard let image = Self.decodeFileImage(at: cachedURL, maxPixel: fullResolution ? nil : 800) else {
                         DispatchQueue.main.async {
                             fullResolution
                                 ? self.loadRemoteOriginal(from: url, cacheKey: cacheKey, completion: completion)

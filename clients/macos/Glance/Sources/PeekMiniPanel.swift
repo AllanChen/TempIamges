@@ -1,6 +1,28 @@
 import AppKit
 import AVFoundation
 
+extension NSWorkspace {
+    /// A nonactivating Peek can be key while the source app still owns focus.
+    /// Bring Finder forward first, then let it select the item in its window.
+    @MainActor func revealFromPeek(_ url: URL) {
+        guard url.isFileURL else { return }
+        let finderID = "com.apple.finder"
+        guard frontmostApplication?.bundleIdentifier != finderID,
+              let finderURL = urlForApplication(withBundleIdentifier: finderID) else {
+            activateFileViewerSelecting([url])
+            return
+        }
+        if #available(macOS 14.0, *) {
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: finderID)
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        openApplication(at: finderURL, configuration: configuration) { _, _ in
+            DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        }
+    }
+}
+
 /// Where Peek Mini attaches: the selection's screen rect when the source app
 /// reports one, otherwise the pointer. Rects are AppKit global coordinates.
 struct PeekMiniAnchor {
@@ -306,7 +328,7 @@ final class PeekMiniPanel: NSPanel {
         guard infos.indices.contains(focused) else { return }
         let info = infos[focused]
         dismiss()
-        NSWorkspace.shared.activateFileViewerSelecting([info.url])
+        NSWorkspace.shared.revealFromPeek(info.url)
     }
 
     private func togglePlayback() {

@@ -3,6 +3,33 @@ import AVFoundation
 import ImageIO
 import UniformTypeIdentifiers
 
+/// SVG uses AppKit's vector image representation on systems where ImageIO
+/// cannot supply a thumbnail. Render into a transparent, bounded bitmap.
+enum SVGPreview {
+    static func thumbnail(at url: URL, maxPixelSize: Int) -> (bitmap: CGImage, size: CGSize)? {
+        guard ["svg", "svgz"].contains(url.pathExtension.lowercased()),
+              maxPixelSize > 0, let vector = NSImage(contentsOf: url) else { return nil }
+        let size = vector.size
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return nil }
+        let longest = max(size.width, size.height)
+        let width = max(1, Int((size.width / longest * CGFloat(maxPixelSize)).rounded()))
+        let height = max(1, Int((size.height / longest * CGFloat(maxPixelSize)).rounded()))
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                      bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let rect = CGRect(x: 0, y: 0, width: width, height: height)
+        context.clear(rect)
+        vector.cacheMode = .never
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        vector.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+        guard let bitmap = context.makeImage() else { return nil }
+        let scale = min(1, CGFloat(maxPixelSize) / longest)
+        return (bitmap, CGSize(width: size.width * scale, height: size.height * scale))
+    }
+}
+
 /// Small, downsampled previews for lists (Task Center rows, detail pane).
 /// Decoding happens off the main thread and ImageIO produces the thumbnail
 /// directly at the requested pixel size, so a 4000 px widget result never
@@ -58,6 +85,9 @@ final class MediaThumbnailCache {
         let type = UTType(filenameExtension: url.pathExtension.lowercased())
         if type?.conforms(to: .movie) == true || type?.conforms(to: .video) == true {
             return videoPoster(url: url, maxPixelSize: maxPixelSize)
+        }
+        if let svg = SVGPreview.thumbnail(at: url, maxPixelSize: maxPixelSize) {
+            return NSImage(cgImage: svg.bitmap, size: svg.size)
         }
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [

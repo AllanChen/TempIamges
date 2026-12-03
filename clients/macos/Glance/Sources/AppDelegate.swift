@@ -443,7 +443,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                     return
                 }
                 let normalized = self.normalizedSelection(text)
-                if normalized == self.activeSelectionText {
+                if normalized == self.activeSelectionText, result?.contextDirectories == self.lastPeekSelection?.contextDirectories {
                     self.invalidateActiveRequest()
                     self.closePeekSurfaces()
                 } else {
@@ -568,11 +568,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                     hits = [.unresolvedFilename(query)]
                 }
             }
-            let detected = hits
+            let detected = hits.flatMap { hit -> [DetectedPath] in
+                guard !contextDirectories.isEmpty, let token = hit.unresolvedToken else { return [hit] }
+                let completed = detector.completeName(token, in: contextDirectories)
+                return completed.isEmpty ? [hit] : completed
+            }
             let candidates = matchedURLs
             DispatchQueue.main.async { [weak self] in
                 guard let self, requestID == self.activeRequestID else { return }
-                let hints = Dictionary(candidates.map { ($0.absoluteString, Self.disambiguationHint(for: $0)) },
+                let localURLs = detected.compactMap(\.url).filter(\.isFileURL)
+                let hintURLs = localURLs.count > 1 ? localURLs : candidates
+                let hints = Dictionary(hintURLs.map { ($0.absoluteString, Self.disambiguationHint(for: $0)) },
                                        uniquingKeysWith: { first, _ in first })
                 detector.classifyRemoteLinks(detected) { [weak self] classified in
                     self?.previewDetectedPaths(classified, selected: selected, anchor: anchor, requestID: requestID,
@@ -585,30 +591,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func previewDetectedPaths(_ allHits: [DetectedPath], selected: String, anchor: CGPoint,
                                       requestID: UInt64, contextDirectories: [URL], hints: [String: String] = [:]) {
         guard requestID == activeRequestID else { return }
-        // A bare name selected in a terminal names a file in its working
-        // directory (`ls` output): resolve it in the closest folder that has it
-        // before searching the disk. A name cut off before its end is
-        // completed there too, like Tab in the shell.
-        var resolved: [DetectedPath] = []
-        var unresolvedTokens: [String] = []
-        for hit in allHits {
-            if hit.url != nil {
-                resolved.append(hit)
-            } else if let token = hit.unresolvedToken {
-                if let local = contextDirectories.lazy.compactMap({ self.mediaPath(named: token, in: $0) }).first {
-                    resolved.append(local)
-                } else if !token.contains("/"),
-                          let completed = pathDetector?.completeName(token, in: contextDirectories), !completed.isEmpty {
-                    resolved.append(contentsOf: completed.filter { path in
-                        guard let info = MediaInfo.from(path) else { return false }
-                        return info.kind == .image || info.kind == .video
-                    })
-                    if resolved.isEmpty { unresolvedTokens.append(token) }
-                } else {
-                    unresolvedTokens.append(token)
-                }
-            }
-        }
+        let resolved = allHits.filter { $0.url != nil }
+        let unresolvedTokens = allHits.compactMap(\.unresolvedToken)
         Logger.info("AppDelegate: detected \(resolved.count) resolved + \(unresolvedTokens.count) unresolved")
 
         if resolved.isEmpty && unresolvedTokens.isEmpty {
@@ -678,18 +662,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     }
     #endif
 
-    /// `token` (a bare name or relative path) as an existing media file inside `directory`.
-    private func mediaPath(named token: String, in directory: URL) -> DetectedPath? {
-        let url = directory.appendingPathComponent(token).standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue,
-              let path = pathDetector?.localKind(for: url.path),
-              let info = MediaInfo.from(path), info.kind == .image || info.kind == .video
-        else { return nil }
-        return path
-    }
-
     /// Steps between a match's folder and the selection's folder in the file
     /// tree: the file next to the user is 0, siblings and parents rank close.
     private static func treeDistance(from directory: URL, to file: URL) -> Int {
@@ -735,27 +707,28 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                     func distance(_ url: URL) -> Int {
                         contextDirectories.map { Self.treeDistance(from: $0, to: url) }.min() ?? 0
                     }
-                    resultsByToken[token] = matches.enumerated().sorted {
+                    let sorted = matches.enumerated().sorted {
                         let a = distance($0.element.url), b = distance($1.element.url)
                         return a != b ? a < b : $0.offset < $1.offset
                     }.map(\.element)
+                    let exact = sorted.filter { $0.url.lastPathComponent.caseInsensitiveCompare(token) == .orderedSame }
+                    resultsByToken[token] = exact.isEmpty ? Array(sorted.prefix(1)) : exact
                     group.leave()
                 }
             }
             group.notify(queue: .main) { [weak self] in
                 guard let self = self else { return }
                 guard requestID == self.activeRequestID else { return }
-                // Each selected name means one file: take its best-ranked match
-                // (closest to the selection's folder when known).
+                // Interleave candidates so one ambiguous name cannot crowd out
+                // the other selected names.
                 let maxFromSpotlight = max(0, 24 - resolved.count)
-                let perTokenLimit = 1
                 var spotlight: [FileNameResolver.Match] = []
                 var cursors = Array(repeating: 0, count: uniqueTokens.count)
                 outer: while spotlight.count < maxFromSpotlight {
                     var advanced = false
                     for (i, token) in uniqueTokens.enumerated() {
                         let list = resultsByToken[token] ?? []
-                        if cursors[i] < min(list.count, perTokenLimit) {
+                        if cursors[i] < list.count {
                             spotlight.append(list[cursors[i]])
                             cursors[i] += 1
                             advanced = true

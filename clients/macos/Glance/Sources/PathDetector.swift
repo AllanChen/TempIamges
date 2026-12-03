@@ -280,10 +280,10 @@ class PathDetector {
             pattern: "(?<![\\p{L}\\p{N}_/~])(?:\\./|\\.\\./)*[\\p{L}\\p{N}_.\\-]+/[\\p{L}\\p{N}_./\\- \\t]+?\\.(?i:\(extAlt))(?![\\p{L}\\p{N}])",
             options: []
         )
-        // Bare filename: stem ≥2 chars, alphanumeric/_/-/., must be standalone
+        // Bare filename: stem ≥1 character, alphanumeric/_/-/., must be standalone
         // (not preceded by slashes, tildes, dots, dashes, or alphanumerics).
         self.bareFilenameRegex = try! NSRegularExpression(
-            pattern: "(?<![\\p{L}\\p{N}_./~\\-])([\\p{L}\\p{N}_][\\p{L}\\p{N}_.\\- ]+?\\.(?i:\(extAlt))(?![\\p{L}\\p{N}]))(?:\\]?[ \\t]*\\()?",
+            pattern: "(?<![\\p{L}\\p{N}_./~\\-])([\\p{L}\\p{N}_][\\p{L}\\p{N}_.\\- ]*?\\.(?i:\(extAlt))(?![\\p{L}\\p{N}]))(?:\\]?[ \\t]*\\()?",
             options: []
         )
         self.bareFilenameNoExtRegex = try! NSRegularExpression(
@@ -356,6 +356,18 @@ class PathDetector {
                 Logger.info("PathDetector: retrying unwrapped='\(Logger.redact(truncate(unwrapped)))'")
                 let joined = collectAll(in: unwrapped)
                 if hasConcrete(joined) || results.isEmpty { results = joined }
+            }
+        }
+        // Resolve selected names against the source directories before clipboard
+        // history, the filename cache or Spotlight can substitute another project.
+        if !contextDirectories.isEmpty {
+            results = results.flatMap { hit -> [DetectedPath] in
+                guard let token = hit.unresolvedToken else { return [hit] }
+                let exact = contextDirectories.compactMap { directory -> URL? in
+                    let url = directory.appendingPathComponent(token).standardizedFileURL
+                    return supportsExtension(url.pathExtension) && isValidLocalMedia(path: url.path) ? url : nil
+                }
+                return exact.isEmpty ? [hit] : Self.orderedUnique(exact).map { localKind(for: $0.path) }
             }
         }
         if !hasConcrete(results) {

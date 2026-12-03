@@ -929,7 +929,8 @@ class PreviewPanel: NSPanel {
         guard selectedIndex >= 0, selectedIndex < currentInfos.count else { return }
         let info = currentInfos[selectedIndex]
         guard info.isLocal else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([info.url])
+        closePanel()
+        NSWorkspace.shared.revealFromPeek(info.url)
     }
 
     @objc private func splitCompareTapped() {
@@ -2377,7 +2378,9 @@ final class MediaTileView: NSView {
     }
 
     @objc private func locateTapped() {
-        NSWorkspace.shared.activateFileViewerSelecting([info.url])
+        let url = info.url
+        onOpenExternally?()
+        NSWorkspace.shared.revealFromPeek(url)
     }
 
     /// Footer actions from `16 · Peek / Image`: reveal for local media,
@@ -2453,7 +2456,8 @@ final class MediaTileView: NSView {
             // remote download finished), this button reveals it in Finder
             // rather than opening it. Tile body click is the "open" path.
             if let url = downloadedFileURL {
-                NSWorkspace.shared.activateFileViewerSelecting([url])
+                onOpenExternally?()
+                NSWorkspace.shared.revealFromPeek(url)
             }
         }
     }
