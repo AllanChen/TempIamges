@@ -142,8 +142,8 @@ For new Shizuka macOS features, start with **Shizuka · macOS 新功能设计规
 
 ## Windows client (GlanceWin)
 
-The Windows port lives in `GlanceWin/` (C# / .NET 10 / WPF). Plan and phase
-status: `GlanceWin/PLAN.md`. Scope is the client only — do not change
+The Windows port lives in `clients/GlanceWin/` (C# / .NET 10 / WPF). Plan and phase
+status: `clients/GlanceWin/PLAN.md`. Scope is the client only — do not change
 `server/` (GlanceService, glance-cli, widgets) or `clients/macos` for
 Windows work.
 
@@ -160,7 +160,7 @@ Windows work.
     through the `ScreenManager` port (cursor's monitor, clamped to the work
     area, per-monitor DPI).
 24. **Theme:** light only. Colors, fonts, radii and spacing come from
-    `GlanceWin/src/Glance.App/Theme/Tokens.xaml` / `Controls.xaml`; never
+    `clients/GlanceWin/src/Glance.App/Theme/Tokens.xaml` / `Controls.xaml`; never
     hard-code them in views. Figma frames stay the source of truth for layout
     and geometry (rules 12–14); only the palette differs.
 25. **Logging:** selected text, clipboard contents, paths and URLs go through

@@ -34,7 +34,7 @@ palette from `Tokens.xaml`), with the custom Setup window (560 × 392) in six st
   changed on your PC", Retry, Choose folder… and Copy error details.
 
 Below them: every progress bar state (indeterminate, 0%, 42%, done, failed) and a spec. Implemented by the custom
-installer `GlanceWin/src/Glance.Setup` (same coordinates). Rerunning selects the existing board.
+installer `clients/GlanceWin/src/Glance.Setup` (same coordinates). Rerunning selects the existing board.
 
 ### Choose where the Pro entry goes on the Home window
 

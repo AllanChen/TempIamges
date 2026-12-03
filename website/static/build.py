@@ -59,7 +59,7 @@ def windows_release() -> dict:
         if set(item["sha256"]) == {"0"} or item["bytes"] < 1_000_000:
             # Placeholder values: package and upload first, then record the real size and hash.
             raise SystemExit(f"windows-release.json: {kind} still has placeholder size/SHA-256; "
-                             "run GlanceWin/package.ps1, upload to R2 and fill in the real values")
+                             "run clients/GlanceWin/package.ps1, upload to R2 and fill in the real values")
         item["size"] = f"{item['bytes'] / 1_000_000:.1f} MB"
     return data
 

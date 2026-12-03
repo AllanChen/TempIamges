@@ -1,6 +1,6 @@
 # Windows 客户端发行与官网下载按钮
 
-给接手官网的 agent：如何把 Glance for Windows 的发行包放上线，并在 `glancepreview.com` 加上「下载 Windows 版」按钮。客户端源码与打包见 [`GlanceWin/`](../GlanceWin/)（计划与阶段：`GlanceWin/PLAN.md`）；官网构建规则见 [`website/static/README.md`](../website/static/README.md)。
+给接手官网的 agent：如何把 Glance for Windows 的发行包放上线，并在 `glancepreview.com` 加上「下载 Windows 版」按钮。客户端源码与打包见 [`clients/GlanceWin/`](../GlanceWin/)（计划与阶段：`clients/GlanceWin/PLAN.md`）；官网构建规则见 [`website/static/README.md`](../website/static/README.md)。
 
 > 本文只描述做法。执行前确认用户本次明确要求了哪一步：**上传发行包、改官网源码、部署官网是三件事**，未被要求的不要做。不要修改 `server/`、`clients/macos/`。
 
@@ -10,22 +10,22 @@
 |---|---|
 | 版本 | Glance for Windows **0.1.0**（与 macOS 版本号独立，macOS 当前为 1.x） |
 | 文件 | 安装程序 `Glance-0.1.0-win-x64-Setup.exe`（官网主按钮）；便携版 `Glance-0.1.0-win-x64.zip` |
-| 本地路径 | `GlanceWin/dist/`（`dist/` 被 Git 忽略，不要提交） |
+| 本地路径 | `clients/GlanceWin/dist/`（`dist/` 被 Git 忽略，不要提交） |
 | 线上地址 | `https://downloads.glancepreview.com/windows/<文件名>`（R2 桶 `glance-downloads`，`windows/` 前缀）；官网发行信息在 `website/static/src/windows-release.json` |
 | Setup.exe | 97,475,072 bytes（**97.5 MB**），SHA-256 `757c5336224f1c0b76a5a0edc99141a1e8050a542d2d40ae2ffc7c2c22458c33` |
 | zip | 94,660,837 bytes（**94.7 MB**），SHA-256 `c7b850c1ac1cc12355a930d3b7776089cbd4d2f508c57c32bfe18f165e590626` |
 | 系统要求 | Windows 10 版本 2004（build 19041）或更新、Windows 11；仅 64 位 x64 |
 | 运行时 | 自带 .NET，无需安装；网页 / PDF / Markdown 预览需要 Microsoft Edge WebView2 Runtime（Windows 11 自带） |
 | 签名 | **未做代码签名**：首次运行会出现 SmartScreen「Windows 已保护你的电脑」 |
-| 安装程序 | `Glance-<版本>-win-x64-Setup.exe`（自定义安装程序 `GlanceWin/src/Glance.Setup`，界面按 Figma「Windows Installer / Install Progress」，基于系统自带的 .NET Framework 4.8，无需额外安装）：按用户安装到 `%LOCALAPPDATA%\Programs\Glance`，无需管理员；开始菜单 / 桌面快捷方式、可选随 Windows 启动、系统「应用」里可卸载（`uninstall.exe`）。更新时会先请正在运行的 Glance 退出，完成后重新打开；取消或失败会撤销全部更改，并说明原因和下一步。静默安装：`Setup.exe --silent`（退出码 0 成功 / 1 失败 / 2 Glance 未关闭）；日志在 `%TEMP%\Glance-Setup.log`。`package.ps1` 会同时产出 Setup.exe 和 zip，不再需要 Inno Setup。官网下载按钮应优先指向 Setup.exe，zip 作为便携版 |
+| 安装程序 | `Glance-<版本>-win-x64-Setup.exe`（自定义安装程序 `clients/GlanceWin/src/Glance.Setup`，界面按 Figma「Windows Installer / Install Progress」，基于系统自带的 .NET Framework 4.8，无需额外安装）：按用户安装到 `%LOCALAPPDATA%\Programs\Glance`，无需管理员；开始菜单 / 桌面快捷方式、可选随 Windows 启动、系统「应用」里可卸载（`uninstall.exe`）。更新时会先请正在运行的 Glance 退出，完成后重新打开；取消或失败会撤销全部更改，并说明原因和下一步。静默安装：`Setup.exe --silent`（退出码 0 成功 / 1 失败 / 2 Glance 未关闭）；日志在 `%TEMP%\Glance-Setup.log`。`package.ps1` 会同时产出 Setup.exe 和 zip，不再需要 Inno Setup。官网下载按钮应优先指向 Setup.exe，zip 作为便携版 |
 | 更新 | 暂无自动更新（`PLAN.md` Phase 7） |
 
 重新打包（会先跑单元测试，失败则不打包）：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File GlanceWin\package.ps1 -Version 0.1.1
-Get-FileHash GlanceWin\dist\Glance-0.1.1-win-x64.zip -Algorithm SHA256
-(Get-Item GlanceWin\dist\Glance-0.1.1-win-x64.zip).Length
+powershell -ExecutionPolicy Bypass -File clients\GlanceWin\package.ps1 -Version 0.1.1
+Get-FileHash clients\GlanceWin\dist\Glance-0.1.1-win-x64.zip -Algorithm SHA256
+(Get-Item clients\GlanceWin\dist\Glance-0.1.1-win-x64.zip).Length
 ```
 
 每次换版本都要用新的文件名、大小和 SHA-256，不能沿用上表数值。
@@ -42,7 +42,7 @@ macOS 的 DMG 放在 `website/static/src/download/`，随 Cloudflare Pages 一�
 
    ```sh
    wrangler r2 object put glance-downloads/windows/Glance-0.1.0-win-x64.zip \
-     --file GlanceWin/dist/Glance-0.1.0-win-x64.zip --remote \
+     --file clients/GlanceWin/dist/Glance-0.1.0-win-x64.zip --remote \
      --content-type application/zip \
      --content-disposition 'attachment; filename="Glance-0.1.0-win-x64.zip"'
    ```
@@ -156,7 +156,7 @@ git diff --check
 
 ## 5. 每次发布新 Windows 版本
 
-1. `GlanceWin\package.ps1 -Version X.Y.Z`，记录大小与 SHA-256。
+1. `clients\GlanceWin\package.ps1 -Version X.Y.Z`，记录大小与 SHA-256。
 2. 上传到 R2 的 `windows/Glance-X.Y.Z-win-x64.zip`，下载回来核对 SHA-256。
 3. 更新 `website/static/src/windows-release.json`，运行检查；用户要求时再部署官网。
 4. 在本文顶部追加一条发行记录（日期、版本、bytes、SHA-256、R2 路径），格式参照 [`release-macos.md`](release-macos.md)。
@@ -165,7 +165,7 @@ git diff --check
 
 ### 2026-12-02 Glance for Windows 0.1.0 上传 R2（官网待部署）
 
-`GlanceWin/package.ps1 -Version 0.1.0` 重新打包（含 Peek 不再回退到上一次选中内容的修复），204 项单元测试通过。上传到 R2 `glance-downloads/windows/`，并从 `downloads.glancepreview.com` 下载核对：
+`clients/GlanceWin/package.ps1 -Version 0.1.0` 重新打包（含 Peek 不再回退到上一次选中内容的修复），204 项单元测试通过。上传到 R2 `glance-downloads/windows/`，并从 `downloads.glancepreview.com` 下载核对：
 
 - `Glance-0.1.0-win-x64-Setup.exe`：97,475,072 bytes，SHA-256 `757c5336224f1c0b76a5a0edc99141a1e8050a542d2d40ae2ffc7c2c22458c33`
 - `Glance-0.1.0-win-x64.zip`：94,660,837 bytes，SHA-256 `c7b850c1ac1cc12355a930d3b7776089cbd4d2f508c57c32bfe18f165e590626`
@@ -174,4 +174,4 @@ git diff --check
 
 ### 2026-11-21 Glance for Windows 0.1.0 打包完成（尚未上线）
 
-`GlanceWin/package.ps1` 生成 `Glance-0.1.0-win-x64.zip`，94,749,478 bytes，SHA-256 `35989dff89e81e6d6eb9bfad43fefe968bcb9227b10d9cc2075431aebf00c668`。179 项单元测试通过。自包含 x64、未签名、无安装程序。源码在分支 `feat/windows-client`（提交 `17ba0e1` 及之后）。尚未上传 R2、未改官网、未部署。
+`clients/GlanceWin/package.ps1` 生成 `Glance-0.1.0-win-x64.zip`，94,749,478 bytes，SHA-256 `35989dff89e81e6d6eb9bfad43fefe968bcb9227b10d9cc2075431aebf00c668`。179 项单元测试通过。自包含 x64、未签名、无安装程序。源码在分支 `feat/windows-client`（提交 `17ba0e1` 及之后）。尚未上传 R2、未改官网、未部署。

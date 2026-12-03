@@ -8615,7 +8615,7 @@ async function openShizukaGuide() {
 }
 
 // ---- Windows installer: custom install progress ------------------------------------------------
-// GlanceWin is light only, so the installer uses the GlanceWin palette (GlanceWin/src/Glance.App/Theme/Tokens.xaml),
+// GlanceWin is light only, so the installer uses the GlanceWin palette (clients/GlanceWin/src/Glance.App/Theme/Tokens.xaml),
 // not the dark macOS COLORS. One 560 × 392 window, six states, plus the progress bar states and a spec.
 const INSTALLER_BOARD = 'Windows Installer / Install Progress';
 const INSTALLER_W = 560;

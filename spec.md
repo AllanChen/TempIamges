@@ -45,7 +45,7 @@
 | 类别 | 入口 | 关联 |
 |---|---|---|
 | macOS 客户端 | [clients/macos](clients/macos/README.md) | 通过 HTTPS 调用服务端，通过 `glance://` 接收认证／支付回跳 |
-| Windows 客户端 | [clients/windows](clients/windows/README.md) | 仅占位，没有源码、安装包或构建任务 |
+| Windows 客户端 | [clients/GlanceWin](clients/GlanceWin/README.md) | C# / .NET 10 / WPF；与 macOS 共用同一服务端接口，打包脚本 `clients/GlanceWin/package.ps1` |
 | 服务端 | [server](server/README.md) | API、账户、支付、Widget 市场、任务队列与执行器 |
 | 官网 | [website](website/README.md) | 当前生产源为 `website/static/`，连接 API、下载与支付返回页 |
 | 文档 | [docs](docs/README.md) | 产品、架构、安装、计费、审计和历史记录 |
