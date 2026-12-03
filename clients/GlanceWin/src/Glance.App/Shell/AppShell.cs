@@ -116,8 +116,10 @@ internal sealed class AppShell : IAppShell
     /// </summary>
     public void SetLanguage(AppLanguage language)
     {
-        if (Settings.Current.Language == language && L.Current == language) return;
+        if (Settings.Current.Language == language && L.Current == L.Resolve(language)) return;
         Settings.Update(s => s with { Language = language });
+        // Follow system when Windows already uses the current language: saved, nothing to rebuild.
+        if (L.Current == L.Resolve(language)) return;
         L.Apply(language);
         Log.Info($"Shell: language switched to {language}");
         _preferences?.Shutdown();

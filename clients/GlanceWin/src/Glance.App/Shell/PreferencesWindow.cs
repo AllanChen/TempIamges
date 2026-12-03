@@ -265,7 +265,10 @@ internal sealed class PreferencesWindow : Window
         Heading(L.T("Language"), L.T("Choose the language Glance uses."));
         var group = Group(L.T("Language"));
         var chinese = string.Concat((char)0x7B80, (char)0x4F53, (char)0x4E2D, (char)0x6587);
-        var options = new (string Name, AppLanguage Value)[] { ("English", AppLanguage.English), (chinese, AppLanguage.Chinese) };
+        var options = new (string Name, AppLanguage Value)[]
+        {
+            (L.T("System"), AppLanguage.System), ("English", AppLanguage.English), (chinese, AppLanguage.Chinese),
+        };
         var current = _shell.Settings.Current.Language;
         group.Children.Add(Row(L.T("Interface language"), L.T("Open windows switch when you reopen them."),
             Selection(options.Select(o => o.Name).ToList(), Array.FindIndex(options, o => o.Value == current), index =>

@@ -39,6 +39,17 @@ public sealed class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void LanguageFollowsSystemByDefault()
+    {
+        var store = new SettingsStore(SettingsPath);
+        Assert.Equal(AppLanguage.System, store.Current.Language);
+
+        store.Update(s => s with { PeekEnabled = false });
+        Assert.Contains("\"system\"", File.ReadAllText(SettingsPath));
+        Assert.Equal(AppLanguage.System, new SettingsStore(SettingsPath).Current.Language);
+    }
+
+    [Fact]
     public void ChangedFiresOnlyForRealChanges()
     {
         var store = new SettingsStore(SettingsPath);

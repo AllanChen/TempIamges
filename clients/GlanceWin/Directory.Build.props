@@ -4,7 +4,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
     <Company>Glance</Company>
     <Product>Glance</Product>
     <!-- Windows 10 2004 SDK contract: WinRT APIs (OCR, toasts) used by later phases. -->

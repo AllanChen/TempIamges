@@ -27,9 +27,14 @@ public static class L
     /// <summary>Installs a translation table. Pass null for English.</summary>
     public static void Use(IReadOnlyDictionary<string, string>? table) => _table = table;
 
-    /// <summary>Switches the UI language (English needs no table).</summary>
+    /// <summary>The concrete language for a setting (<see cref="AppLanguage.System"/> follows the Windows display language).</summary>
+    public static AppLanguage Resolve(AppLanguage language) =>
+        AppSettings.Resolve(language, System.Globalization.CultureInfo.CurrentUICulture.Name);
+
+    /// <summary>Switches the UI language (English needs no table). <see cref="Current"/> is never System.</summary>
     public static void Apply(AppLanguage language)
     {
+        language = Resolve(language);
         Current = language;
         if (language == AppLanguage.English)
         {

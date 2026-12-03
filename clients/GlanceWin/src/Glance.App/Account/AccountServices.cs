@@ -57,7 +57,7 @@ internal sealed class AccountServices
     public event EventHandler? WidgetsChanged;
 
     /// <summary>Widget manifest language tag for the app language.</summary>
-    public string Language => _settings.Current.Language switch
+    public string Language => L.Current switch
     {
         AppLanguage.Chinese => "zh-Hans",
         _ => "en",

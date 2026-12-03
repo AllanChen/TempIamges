@@ -159,6 +159,7 @@ git diff --check
 1. `clients\GlanceWin\package.ps1 -Version X.Y.Z`，记录大小与 SHA-256。
 2. 上传到 R2 的 `windows/Glance-X.Y.Z-win-x64.zip`，下载回来核对 SHA-256。
 3. 更新 `website/static/src/windows-release.json`，运行检查；用户要求时再部署官网。
+   部署后 `build.py` 同时生成 `https://glancepreview.com/updates/windows.json`（版本、Setup.exe 地址、bytes、SHA-256，`no-cache`）。0.1.2 起，已安装的 Glance 每次启动都会检查这个地址；发现新版本就自动下载，核对大小和 SHA-256，然后运行 `Setup.exe --silent` 静默更新并重新打开（对齐 macOS 1.1.6）。便携版和开发构建不会自动更新。**所以必须先上传 Setup.exe 并核对，再部署官网**，否则客户端会下载失败。
 4. 在本文顶部追加一条发行记录（日期、版本、bytes、SHA-256、R2 路径），格式参照 [`release-macos.md`](release-macos.md)。
 
 ## 发行记录

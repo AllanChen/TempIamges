@@ -39,6 +39,7 @@ public partial class App : Application
     private WidgetRunner? _widgets;
     private AppShell? _shell;
     private HistoryStore? _history;
+    private Glance.App.Updates.AppUpdater? _updater;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -120,6 +121,9 @@ public partial class App : Application
         _instance.StartListening();
         HandleArguments(e.Args);
         ShowStartupWindows(e.Args, _settings.IsFirstRun);
+        // macOS 1.1.6: check once per launch and install a newer version automatically.
+        _updater = new Glance.App.Updates.AppUpdater(_tray);
+        _updater.Start();
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -61,6 +61,8 @@ public enum AppLanguage
 {
     [JsonStringEnumMemberName("en")] English,
     [JsonStringEnumMemberName("zh-Hans")] Chinese,
+    /// <summary>Follow the Windows display language (see <see cref="AppSettings.LanguageFor"/>), re-read at every launch.</summary>
+    [JsonStringEnumMemberName("system")] System,
 }
 
 /// <summary>
@@ -83,7 +85,8 @@ public sealed record AppSettings
 
     public bool LaunchAtLogin { get; init; }
 
-    public AppLanguage Language { get; init; } = AppLanguage.English;
+    /// <summary>The chosen language; <see cref="AppLanguage.System"/> (the default) follows Windows.</summary>
+    public AppLanguage Language { get; init; } = AppLanguage.System;
 
     /// <summary>One-time "make Glance the default image viewer?" offer was shown.</summary>
     public bool HasOfferedDefaultViewer { get; init; }
@@ -101,12 +104,20 @@ public sealed record AppSettings
     public string? HomeLastFolder { get; init; }
 
     /// <summary>
-    /// Defaults for a new install: the UI language follows the primary system language (macOS
-    /// <c>SystemLanguage</c>: Simplified Chinese for zh / zh-Hans / zh-CN / zh-SG, English otherwise,
-    /// including Traditional Chinese, which has no translation yet).
+    /// Defaults for a new install: the UI language follows the system language. Unlike macOS, which saves
+    /// the language detected at first launch, the setting stays <see cref="AppLanguage.System"/> so a later
+    /// change of the Windows display language is picked up at the next launch.
     /// </summary>
-    public static AppSettings ForSystem(string uiCultureName) => new() { Language = LanguageFor(uiCultureName) };
+    public static AppSettings ForSystem() => new();
 
+    /// <summary>The concrete UI language for <paramref name="language"/>, resolving <see cref="AppLanguage.System"/>.</summary>
+    public static AppLanguage Resolve(AppLanguage language, string uiCultureName) =>
+        language == AppLanguage.System ? LanguageFor(uiCultureName) : language;
+
+    /// <summary>
+    /// The UI language for a system language (macOS <c>SystemLanguage</c>: Simplified Chinese for zh /
+    /// zh-Hans / zh-CN / zh-SG, English otherwise, including Traditional Chinese, which has no translation yet).
+    /// </summary>
     public static AppLanguage LanguageFor(string cultureName)
     {
         var name = cultureName.Replace('_', '-').ToLowerInvariant();

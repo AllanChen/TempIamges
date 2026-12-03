@@ -77,7 +77,11 @@ namespace Glance.Setup.UI
             Icon = Ui.IconFrame(32);
             ResizeMode = ResizeMode.CanMinimize;
             WindowStyle = WindowStyle.SingleBorderWindow;
-            SizeToContent = SizeToContent.WidthAndHeight;
+            // Fixed size, not SizeToContent: with WindowChrome, SizeToContent sizes the window for the
+            // content plus the standard frame that the chrome then removes, leaving black strips on the
+            // right and bottom. Under WindowChrome the client area is the whole window, so W×H is exact.
+            Width = W;
+            Height = H;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
             UseLayoutRounding = true;
             Background = Ui.B("SurfaceBrush");

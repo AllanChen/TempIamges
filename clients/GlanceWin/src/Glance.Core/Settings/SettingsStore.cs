@@ -26,7 +26,7 @@ public sealed class SettingsStore
     {
         _path = path;
         IsFirstRun = !File.Exists(path);
-        _current = IsFirstRun ? AppSettings.ForSystem(System.Globalization.CultureInfo.CurrentUICulture.Name) : Load(path);
+        _current = IsFirstRun ? AppSettings.ForSystem() : Load(path);
     }
 
     /// <summary>Raised after a successful update, on the thread that called <see cref="Update"/>.</summary>
@@ -50,8 +50,8 @@ public sealed class SettingsStore
         Changed?.Invoke(this, updated);
     }
 
-    /// <summary>Back to defaults (the language is re-detected; first-run flags and the Home size are kept).</summary>
-    public void ResetToDefaults() => Update(current => AppSettings.ForSystem(System.Globalization.CultureInfo.CurrentUICulture.Name) with
+    /// <summary>Back to defaults (the language follows the system again; first-run flags and the Home size are kept).</summary>
+    public void ResetToDefaults() => Update(current => AppSettings.ForSystem() with
     {
         OnboardingShown = current.OnboardingShown,
         HasOfferedDefaultViewer = current.HasOfferedDefaultViewer,

@@ -140,3 +140,12 @@
 "Showing this needs the Microsoft Edge WebView2 Runtime, which isn't installed." = "显示此内容需要 Microsoft Edge WebView2 Runtime，但它尚未安装。";
 "Do you want to save the changes you made to %@?" = "要存储对“%@”所做的更改吗？";
 "Some characters can't be saved as %@. Save the file as UTF-8 instead?" = "部分字符无法以 %@ 存储。改为以 UTF-8 存储吗？";
+
+/* Automatic update */
+"Glance couldn't update to %@." = "Glance 无法更新到 %@。";
+"Glance keeps working and will try again the next time it starts. You can also download the latest version from glancepreview.com." = "Glance 可以继续正常使用，下次启动时会再次尝试更新。你也可以在 glancepreview.com 下载最新版本。";
+"Check your internet connection." = "请检查网络连接。";
+"The downloaded update is damaged." = "下载的更新文件已损坏。";
+"The installer could not start." = "安装程序无法启动。";
+"Glance didn't close in time." = "Glance 未能及时关闭。";
+"The installer stopped. Details are in Glance-Setup.log in your temporary folder." = "安装程序已停止。详细信息见临时文件夹中的 Glance-Setup.log。";

@@ -106,4 +106,12 @@ public class LocalizationTests
     [InlineData("en-US", AppLanguage.English)]
     [InlineData("ja-JP", AppLanguage.English)]
     public void SystemLanguageDetection(string culture, AppLanguage expected) => Assert.Equal(expected, AppSettings.LanguageFor(culture));
+
+    [Theory]
+    [InlineData(AppLanguage.System, "zh-CN", AppLanguage.Chinese)]
+    [InlineData(AppLanguage.System, "en-US", AppLanguage.English)]
+    [InlineData(AppLanguage.English, "zh-CN", AppLanguage.English)]
+    [InlineData(AppLanguage.Chinese, "en-US", AppLanguage.Chinese)]
+    public void LanguageSettingResolves(AppLanguage setting, string culture, AppLanguage expected) =>
+        Assert.Equal(expected, AppSettings.Resolve(setting, culture));
 }
