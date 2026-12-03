@@ -156,6 +156,50 @@ class SiteTests(unittest.TestCase):
             self.assertIn(build.DMG_SHA256, (build.OUT/path.strip('/')/'index.html').read_text())
             self.assertTrue(self.pages[path].select('a', href=build.DMG))
 
+    def test_windows_download(self):
+        setup, archive = build.WIN['setup'], build.WIN['zip']
+        for path in ('/', '/en/', '/ja/', '/de/'):
+            with self.subTest(path=path):
+                html = (build.OUT/path.strip('/')/'index.html').read_text()
+                self.assertEqual(len(self.pages[path].select('a', href=setup['url'])), 2)  # Hero and #download.
+                self.assertIn(setup['sha256'], html)
+                self.assertIn('Glance for Windows ' + build.WIN_VERSION, html)
+        for path in ('/install/', '/en/install/'):
+            with self.subTest(path=path):
+                html = (build.OUT/path.strip('/')/'index.html').read_text()
+                self.assertTrue(self.pages[path].select('a', href=setup['url']))
+                self.assertTrue(self.pages[path].select('a', href=archive['url']))
+                self.assertIn(setup['sha256'], html)
+                self.assertIn(archive['sha256'], html)
+        redirects = (build.OUT/'_redirects').read_text()
+        self.assertIn(f"/download/windows {setup['url']} 302", redirects)
+        self.assertIn(f"/download/windows-zip {archive['url']} 302", redirects)
+
+    def test_bad_windows_release_fails(self):
+        good = json.loads((build.SRC/'windows-release.json').read_text(encoding='utf-8'))
+        def broken(change):
+            data = json.loads(json.dumps(good))
+            change(data)
+            return data
+        cases = {
+            'missing setup': broken(lambda d: d.pop('setup')),
+            'http url': broken(lambda d: d['zip'].__setitem__('url', d['zip']['url'].replace('https:', 'http:'))),
+            'other host': broken(lambda d: d['setup'].__setitem__('url', 'https://example.com/windows/Glance-' + d['version'] + '-win-x64-Setup.exe')),
+            'version mismatch': broken(lambda d: d.__setitem__('version', '9.9.9')),
+            'bad sha': broken(lambda d: d['setup'].__setitem__('sha256', 'abc')),
+            'zero bytes': broken(lambda d: d['zip'].__setitem__('bytes', 0)),
+        }
+        original = build.SRC
+        try:
+            for name, data in cases.items():
+                with self.subTest(case=name), tempfile.TemporaryDirectory() as folder:
+                    (Path(folder)/'windows-release.json').write_text(json.dumps(data), encoding='utf-8')
+                    build.SRC = Path(folder)
+                    with self.assertRaises(SystemExit):
+                        build.windows_release()
+        finally:
+            build.SRC = original
+
     def test_guides_and_public_snapshot_are_crawlable(self):
         for path in ('/compare-images-mac/', '/copy-text-from-image-mac/'):
             for language_path in (path, '/en' + path):

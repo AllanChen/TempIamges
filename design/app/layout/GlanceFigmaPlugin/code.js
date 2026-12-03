@@ -8614,6 +8614,402 @@ async function openShizukaGuide() {
   figma.ui.postMessage({ message: title });
 }
 
+// ---- Windows installer: custom install progress ------------------------------------------------
+// GlanceWin is light only, so the installer uses the GlanceWin palette (clients/GlanceWin/src/Glance.App/Theme/Tokens.xaml),
+// not the dark macOS COLORS. One 560 × 392 window, six states, plus the progress bar states and a spec.
+const INSTALLER_BOARD = 'Windows Installer / Install Progress';
+const INSTALLER_W = 560;
+const INSTALLER_H = 392;
+const INSTALLER_TITLEBAR_H = 32;
+const INSTALLER_FOOTER_H = 64;
+const INSTALLER_PAD = 40;
+const INSTALLER_BAR_W = INSTALLER_W - INSTALLER_PAD * 2;
+const WIN = {
+  canvas: '#F4F2EF',
+  surface: '#FBFAF8',
+  overlay: '#FFFFFF',
+  chrome: '#F1EFEC',
+  text: '#1F1B18',
+  secondary: '#5F5853',
+  tertiary: '#8E8781',
+  accent: '#E8A87C',
+  accentInk: '#21130D',
+  accentText: '#B5662F',
+  success: '#2E8B62',
+  failure: '#C9473F',
+  info: '#3D6FB8',
+  track: '#EAE7DF',
+  line: '#E7E4DC',
+  lineStrong: '#D5D1C6',
+  disabled: '#B6B2A8'
+};
+
+const INSTALLER_SCREENS = [
+  { key: 'ready', name: 'Installer / 01 Ready', label: '01 · Ready to install' },
+  { key: 'installing', name: 'Installer / 02 Installing', label: '02 · Installing (42%)' },
+  { key: 'updating', name: 'Installer / 03 Updating', label: '03 · Updating an open Glance' },
+  { key: 'cancel', name: 'Installer / 04 Cancel Confirm', label: '04 · Cancel asks first' },
+  { key: 'done', name: 'Installer / 05 Done', label: '05 · Done' },
+  { key: 'failed', name: 'Installer / 06 Failed', label: '06 · Failed, with a way forward' }
+];
+
+// A text box whose frame is fixed (rule 14): exact width and height, centered both ways.
+function installerLabel(name, parent, value, x, y, width, height, size, color, weight = 'regular', align = 'CENTER') {
+  const node = text(name, parent, value, x, y, size, color, weight, width, align);
+  node.resize(width, height);
+  node.textAlignVertical = 'CENTER';
+  return node;
+}
+
+function installerButton(parent, name, label, x, y, width, kind = 'secondary') {
+  const primary = kind === 'primary';
+  const disabled = kind === 'disabled';
+  const node = frame(name, x, y, width, 32, primary ? WIN.accent : disabled ? WIN.chrome : WIN.overlay, 6);
+  if (!primary) {
+    node.strokes = [fill(disabled ? WIN.line : WIN.lineStrong)];
+    node.strokeWeight = 1;
+  }
+  parent.appendChild(node);
+  installerLabel('Label', node, label, 0, 0, width, 32, 13, primary ? WIN.accentInk : disabled ? WIN.disabled : WIN.text,
+                 primary ? 'semibold' : 'medium');
+  return node;
+}
+
+// A check mark drawn at the box size (vectors are not resized, so the stroke keeps its shape), centered in the box.
+function installerCheck(parent, name, boxSize, color, weight = 1.8) {
+  const k = boxSize / 16;
+  const check = figma.createVector();
+  check.name = name;
+  check.vectorPaths = [{ windingRule: 'NONE', data: 'M0 ' + (3.2 * k) + ' L' + (3.1 * k) + ' ' + (6 * k) + ' L' + (9 * k) + ' 0' }];
+  check.fills = [];
+  check.strokes = [fill(color)];
+  check.strokeWeight = weight;
+  check.strokeCap = 'ROUND';
+  check.strokeJoin = 'ROUND';
+  parent.appendChild(check);
+  check.x = (boxSize - 9 * k) / 2;
+  check.y = (boxSize - 6 * k) / 2;
+  return check;
+}
+
+function installerCloseGlyph(parent, x, y) {
+  const glyph = figma.createVector();
+  glyph.name = 'Close Glyph';
+  glyph.vectorPaths = [{ windingRule: 'NONE', data: 'M0 0 L10 10 M10 0 L0 10' }];
+  glyph.fills = [];
+  glyph.strokes = [fill(WIN.secondary)];
+  glyph.strokeWeight = 1;
+  parent.appendChild(glyph);
+  glyph.x = x;
+  glyph.y = y;
+  return glyph;
+}
+
+function installerCheckbox(parent, name, label, x, y, checked) {
+  const row = frame(name, x, y, INSTALLER_BAR_W, 20, null, 0);
+  parent.appendChild(row);
+  const box = frame('Box', 0, 2, 16, 16, checked ? WIN.accent : WIN.overlay, 4);
+  if (!checked) {
+    box.strokes = [fill(WIN.lineStrong)];
+    box.strokeWeight = 1;
+  }
+  row.appendChild(box);
+  if (checked) installerCheck(box, 'Check', 16, WIN.accentInk);
+  installerLabel('Label', row, label, 26, 0, INSTALLER_BAR_W - 26, 20, 13, WIN.text, 'regular', 'LEFT');
+  return row;
+}
+
+// The progress bar. `state`: determinate | indeterminate | done | failed.
+function installerProgressBar(parent, name, x, y, width, fraction, state = 'determinate') {
+  const bar = frame(name, x, y, width, 6, WIN.track, 3);
+  parent.appendChild(bar);
+  const color = state === 'failed' ? WIN.failure : state === 'done' ? WIN.success : WIN.accent;
+  if (state === 'indeterminate') {
+    rect('Indeterminate Segment', bar, Math.round(width * .32), 0, Math.round(width * .28), 6, WIN.accent, 3);
+  } else if (fraction > 0) {
+    rect('Fill', bar, 0, 0, Math.max(6, Math.round(width * fraction)), 6, color, 3);
+  }
+  return bar;
+}
+
+// "Copying files ……… 42%", the bar and a detail line under it.
+function installerProgress(parent, y, step, percent, detail, state = 'determinate') {
+  const block = frame('Progress', INSTALLER_PAD, y, INSTALLER_BAR_W, 52, null, 0);
+  parent.appendChild(block);
+  installerLabel('Step', block, step, 0, 0, INSTALLER_BAR_W - 60, 18, 13, state === 'failed' ? WIN.failure : WIN.text, 'medium', 'LEFT');
+  if (percent !== null) {
+    installerLabel('Percent', block, percent + '%', INSTALLER_BAR_W - 60, 0, 60, 18, 13,
+                   state === 'failed' ? WIN.failure : WIN.text, 'semibold', 'RIGHT');
+  }
+  installerProgressBar(block, 'Progress Bar', 0, 26, INSTALLER_BAR_W, (percent || 0) / 100, state);
+  if (detail) installerLabel('Detail', block, detail, 0, 38, INSTALLER_BAR_W, 14, 11, WIN.tertiary, 'regular', 'LEFT');
+  return block;
+}
+
+// Three steps with done / active / waiting markers, so the percentage has a plain-language meaning.
+function installerSteps(parent, y, steps) {
+  const list = frame('Steps', INSTALLER_PAD, y, INSTALLER_BAR_W, steps.length * 24, null, 0);
+  parent.appendChild(list);
+  steps.forEach((step, index) => {
+    const row = frame('Step / ' + step.label, 0, index * 24, INSTALLER_BAR_W, 20, null, 0);
+    list.appendChild(row);
+    if (step.state === 'done') {
+      const dot = frame('Marker / done', 2, 3, 14, 14, WIN.success, 7);
+      row.appendChild(dot);
+      installerCheck(dot, 'Check', 14, '#FFFFFF', 1.6);
+    } else if (step.state === 'active') {
+      const ring = ellipse('Marker / active', row, 2, 3, 14, WIN.overlay);
+      ring.strokes = [fill(WIN.accent)];
+      ring.strokeWeight = 2;
+      ellipse('Marker / active dot', row, 6, 7, 6, WIN.accent);
+    } else {
+      const ring = ellipse('Marker / waiting', row, 2, 3, 14, WIN.overlay);
+      ring.strokes = [fill(WIN.lineStrong)];
+      ring.strokeWeight = 1.5;
+    }
+    installerLabel('Label', row, step.label, 26, 0, INSTALLER_BAR_W - 26, 20, 13,
+                   step.state === 'waiting' ? WIN.tertiary : WIN.text, step.state === 'active' ? 'medium' : 'regular', 'LEFT');
+  });
+  return list;
+}
+
+function installerNotice(parent, name, y, height, tone, title, body) {
+  const color = tone === 'failure' ? WIN.failure : WIN.info;
+  const card = frame(name, INSTALLER_PAD, y, INSTALLER_BAR_W, height, null, 8);
+  card.fills = [fill(color, .07)];
+  card.strokes = [fill(color, .28)];
+  card.strokeWeight = 1;
+  parent.appendChild(card);
+  rect('Tone Bar', card, 0, 0, 3, height, color, 0);
+  installerLabel('Title', card, title, 16, 10, INSTALLER_BAR_W - 32, 18, 13, tone === 'failure' ? WIN.failure : WIN.text, 'semibold', 'LEFT');
+  const bodyNode = text('Body', card, body, 16, 32, 12, WIN.secondary, 'regular', INSTALLER_BAR_W - 32, 'LEFT');
+  bodyNode.resize(INSTALLER_BAR_W - 32, height - 42);
+  bodyNode.textAlignVertical = 'TOP';
+  return card;
+}
+
+function installerKeycap(parent, label, x, y) {
+  const key = frame('Key / ' + label, x, y, label.length > 1 ? 40 : 28, 26, WIN.overlay, 5);
+  key.strokes = [fill(WIN.lineStrong)];
+  key.strokeWeight = 1;
+  key.effects = [{ type: 'DROP_SHADOW', color: { r: .12, g: .1, b: .09, a: .12 }, offset: { x: 0, y: 1 }, radius: 0, spread: 0,
+                   visible: true, blendMode: 'NORMAL' }];
+  parent.appendChild(key);
+  installerLabel('Label', key, label, 0, 0, key.width, 26, 12, WIN.text, 'semibold');
+  return key;
+}
+
+// Window chrome shared by every state: Win11 title bar (icon, "Glance Setup", minimize + close), header, footer.
+function installerWindow(screen, x, y, title, subtitle) {
+  const win = frame(screen.name, x, y, INSTALLER_W, INSTALLER_H, WIN.surface, 8);
+  win.strokes = [fill('#000000', .10)];
+  win.strokeWeight = 1;
+  win.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: .14 }, offset: { x: 0, y: 8 }, radius: 32, spread: 0,
+                   visible: true, blendMode: 'NORMAL' }];
+
+  const bar = frame('00 / Titlebar', 0, 0, INSTALLER_W, INSTALLER_TITLEBAR_H, WIN.surface, 0);
+  win.appendChild(bar);
+  appIconMark(bar, 'App Icon / 16', 12, 8, 16);
+  installerLabel('Window Title', bar, 'Glance Setup', 36, 0, 200, INSTALLER_TITLEBAR_H, 12, WIN.secondary, 'regular', 'LEFT');
+  const minimize = frame('Minimize', INSTALLER_W - 92, 0, 46, INSTALLER_TITLEBAR_H, null, 0);
+  bar.appendChild(minimize);
+  rect('Minimize Glyph', minimize, 18, 16, 10, 1, WIN.secondary, 0);
+  const close = frame('Close', INSTALLER_W - 46, 0, 46, INSTALLER_TITLEBAR_H, null, 0);
+  bar.appendChild(close);
+  installerCloseGlyph(close, 18, 11);
+
+  appIconMark(win, 'App Icon / 56', INSTALLER_PAD, 56, 56);
+  installerLabel('Title', win, title, 112, 58, INSTALLER_W - 112 - INSTALLER_PAD, 26, 20, WIN.text, 'semibold', 'LEFT');
+  installerLabel('Subtitle', win, subtitle, 112, 86, INSTALLER_W - 112 - INSTALLER_PAD, 20, 13, WIN.secondary, 'regular', 'LEFT');
+
+  const footer = frame('99 / Footer', 0, INSTALLER_H - INSTALLER_FOOTER_H, INSTALLER_W, INSTALLER_FOOTER_H, WIN.chrome, 0);
+  win.appendChild(footer);
+  rect('Hairline', footer, 0, 0, INSTALLER_W, 1, WIN.line, 0);
+  return { win, footer };
+}
+
+// Footer buttons, right-aligned with 8 pt gaps, the last one rightmost. Each item: [label, width, kind].
+function installerFooterButtons(footer, items) {
+  let right = INSTALLER_W - 24;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const [label, width, kind] = items[i];
+    right -= width;
+    installerButton(footer, 'Button / ' + label, label, right, 16, width, kind);
+    right -= 8;
+  }
+}
+
+function installerFooterNote(footer, value, color = WIN.tertiary) {
+  return installerLabel('Footer Note', footer, value, 24, 16, 260, 32, 12, color, 'regular', 'LEFT');
+}
+
+function createInstallerScreen(screen, x, y) {
+  const content = 136;
+  if (screen.key === 'ready') {
+    const { win, footer } = installerWindow(screen, x, y, 'Install Glance 0.1.0', 'Select a path, image or link, then press Alt + Q.');
+    installerLabel('Location Label', win, 'Install to', INSTALLER_PAD, content, 200, 18, 12, WIN.secondary, 'medium', 'LEFT');
+    const field = frame('Location Field', INSTALLER_PAD, content + 24, INSTALLER_BAR_W - 104, 32, WIN.overlay, 6);
+    field.strokes = [fill(WIN.lineStrong)];
+    field.strokeWeight = 1;
+    win.appendChild(field);
+    installerLabel('Path', field, 'C:\\Users\\you\\AppData\\Local\\Programs\\Glance', 10, 0, field.width - 20, 32, 12, WIN.text, 'regular', 'LEFT');
+    installerButton(win, 'Button / Change', 'Change…', INSTALLER_PAD + INSTALLER_BAR_W - 96, content + 24, 96);
+    installerCheckbox(win, 'Option / Desktop shortcut', 'Create a desktop shortcut', INSTALLER_PAD, content + 76, true);
+    installerCheckbox(win, 'Option / Start with Windows', 'Start Glance with Windows (stays in the notification area)', INSTALLER_PAD, content + 104, false);
+    installerLabel('No Admin', win, 'Installs for you only. No administrator permission needed.', INSTALLER_PAD, content + 140, INSTALLER_BAR_W, 16, 11, WIN.tertiary, 'regular', 'LEFT');
+    installerFooterNote(footer, 'Needs 182 MB · 24.6 GB free on C:');
+    installerFooterButtons(footer, [['Cancel', 88, 'secondary'], ['Install', 104, 'primary']]);
+    return win;
+  }
+  if (screen.key === 'installing') {
+    const { win, footer } = installerWindow(screen, x, y, 'Installing Glance…', 'About a minute. You can keep working.');
+    installerProgress(win, content + 4, 'Copying files', 42, '112 of 268 files · Glance.Core.dll');
+    installerSteps(win, content + 76, [
+      { label: 'Check space and the install folder', state: 'done' },
+      { label: 'Copy files', state: 'active' },
+      { label: 'Create shortcuts and finish', state: 'waiting' }
+    ]);
+    installerFooterNote(footer, 'Cancelling removes everything Setup added.');
+    installerFooterButtons(footer, [['Cancel', 88, 'secondary'], ['Install', 104, 'disabled']]);
+    return win;
+  }
+  if (screen.key === 'updating') {
+    const { win, footer } = installerWindow(screen, x, y, 'Updating Glance to 0.1.1', 'Your settings, history and sign-in are kept.');
+    installerNotice(win, 'Notice / Glance is open', content, 64, 'info', 'Glance is open, so Setup is closing it',
+                    'It reopens when the update is finished. Nothing you were previewing is lost.');
+    installerProgress(win, content + 80, 'Closing Glance', null, 'Waiting for Glance to quit…', 'indeterminate');
+    installerFooterButtons(footer, [['Cancel', 88, 'secondary'], ['Update', 104, 'disabled']]);
+    return win;
+  }
+  if (screen.key === 'cancel') {
+    const { win, footer } = installerWindow(screen, x, y, 'Installing Glance…', 'About a minute. You can keep working.');
+    installerProgress(win, content + 4, 'Copying files — paused', 42, '112 of 268 files');
+    const scrim = rect('Scrim', win, 0, 0, INSTALLER_W, INSTALLER_H, '#1F1B18', 0);
+    scrim.opacity = .28;
+    const dialog = frame('Dialog / Stop installing', 80, 96, INSTALLER_W - 160, 184, WIN.overlay, 12);
+    dialog.strokes = [fill('#000000', .08)];
+    dialog.strokeWeight = 1;
+    dialog.effects = [{ type: 'DROP_SHADOW', color: { r: 0, g: 0, b: 0, a: .18 }, offset: { x: 0, y: 12 }, radius: 40, spread: 0,
+                        visible: true, blendMode: 'NORMAL' }];
+    win.appendChild(dialog);
+    installerLabel('Title', dialog, 'Stop installing Glance?', 24, 22, dialog.width - 48, 22, 15, WIN.text, 'semibold', 'LEFT');
+    const body = text('Body', dialog, 'Setup will remove the files it already copied. Nothing else on your PC changes, and you can run Setup again any time.',
+                      24, 52, 12, WIN.secondary, 'regular', dialog.width - 48, 'LEFT');
+    body.resize(dialog.width - 48, 52);
+    installerButton(dialog, 'Button / Stop', 'Stop and undo', dialog.width - 24 - 136 - 8 - 120, 128, 120);
+    installerButton(dialog, 'Button / Keep installing', 'Keep installing', dialog.width - 24 - 136, 128, 136, 'primary');
+    installerFooterButtons(footer, [['Cancel', 88, 'disabled'], ['Install', 104, 'disabled']]);
+    return win;
+  }
+  if (screen.key === 'done') {
+    const { win, footer } = installerWindow(screen, x, y, 'Glance is ready', 'Installed in 48 seconds.');
+    const badge = frame('Done Badge', INSTALLER_PAD + 40, 96, 20, 20, WIN.success, 10);
+    badge.strokes = [fill(WIN.surface)];
+    badge.strokeWeight = 2;
+    win.appendChild(badge);
+    installerCheck(badge, 'Check', 20, '#FFFFFF', 2);
+    installerProgressBar(win, 'Progress Bar', INSTALLER_PAD, content, INSTALLER_BAR_W, 1, 'done');
+    const tip = frame('Tip / Hotkey', INSTALLER_PAD, content + 22, INSTALLER_BAR_W, 72, WIN.overlay, 8);
+    tip.strokes = [fill(WIN.line)];
+    tip.strokeWeight = 1;
+    win.appendChild(tip);
+    installerKeycap(tip, 'Alt', 16, 23);
+    installerLabel('Plus', tip, '+', 56, 23, 20, 26, 13, WIN.tertiary);
+    installerKeycap(tip, 'Q', 76, 23);
+    installerLabel('Tip Title', tip, 'Select anything, then press Alt + Q', 124, 16, INSTALLER_BAR_W - 140, 20, 13, WIN.text, 'semibold', 'LEFT');
+    installerLabel('Tip Body', tip, 'Glance previews the file, image or link right where you are.', 124, 38, INSTALLER_BAR_W - 140, 18, 12, WIN.secondary, 'regular', 'LEFT');
+    installerCheckbox(win, 'Option / Open Glance now', 'Open Glance now', INSTALLER_PAD, content + 114, true);
+    installerFooterButtons(footer, [['Finish', 104, 'primary']]);
+    return win;
+  }
+  // failed
+  const { win, footer } = installerWindow(screen, x, y, 'Glance wasn\'t installed', 'Nothing was changed on your PC.');
+  installerProgress(win, content - 4, 'Stopped while copying files', 37, null, 'failed');
+  installerNotice(win, 'Notice / Not enough space', content + 38, 100, 'failure', 'Not enough disk space on C:',
+                  'Glance needs 182 MB, but only 41 MB is free.\nFree up at least 141 MB, or choose a folder on another drive, then select Retry.');
+  installerLabel('Details Link', win, 'Copy error details', INSTALLER_PAD, content + 148, 160, 18, 12, WIN.accentText, 'medium', 'LEFT');
+  installerFooterButtons(footer, [['Close', 80, 'secondary'], ['Choose folder…', 128, 'secondary'], ['Retry', 88, 'primary']]);
+  return win;
+}
+
+// Every progress bar state, at full width, for the component sheet.
+function createInstallerBarStates(board, x, y) {
+  const states = [
+    ['Indeterminate · preparing, closing Glance', 0, 'indeterminate'],
+    ['Determinate · 0%', 0, 'determinate'],
+    ['Determinate · 42%', .42, 'determinate'],
+    ['Done · 100%', 1, 'done'],
+    ['Failed · frozen where it stopped', .37, 'failed']
+  ];
+  text('Bar States Title', board, 'Progress bar · 6 pt, radius 3, track #EAE7DF', x, y, 14, WIN.text, 'semibold');
+  states.forEach(([label, fraction, state], index) => {
+    const rowY = y + 36 + index * 40;
+    installerLabel('Bar State / ' + label, board, label, x, rowY, 300, 18, 12, WIN.secondary, 'regular', 'LEFT');
+    installerProgressBar(board, 'Bar / ' + label, x + 310, rowY + 6, INSTALLER_BAR_W, fraction, state);
+  });
+}
+
+const INSTALLER_SPEC = [
+  'Window 560 × 392, radius 8, light only (GlanceWin Tokens.xaml). Title bar 32, footer 64 (#F1EFEC, hairline #E7E4DC).',
+  'Header: 56 pt app icon at x 40 / y 56; title 20 semibold; subtitle 13 regular #5F5853. Content starts at y 136, 40 pt side margins.',
+  'Buttons 32 high, radius 6, labels centered both ways. Primary: accent #E8A87C, ink #21130D. Footer buttons sit right, 8 pt apart, 24 pt from the edge.',
+  'Progress: step name on the left, percentage on the right, a detail line under the bar. The percentage only moves forward.',
+  'Updating: Setup closes the running Glance first (indeterminate bar) and says so; settings, history and sign-in are kept.',
+  'Cancel never stops at once: a dialog asks first, and stopping undoes the files already copied.',
+  'Failure says what failed, why, and what to do next, keeps the chosen options, and offers Retry and another folder. Retry is not offered when it cannot help.',
+  'Done: the bar turns green, a check joins the icon, and the Alt + Q tip teaches the one thing to remember.'
+];
+
+async function generateInstallerProgress() {
+  await loadFonts();
+  const existing = figma.currentPage.children.find(child => child.name === INSTALLER_BOARD);
+  if (existing) {
+    figma.currentPage.selection = [existing];
+    figma.viewport.scrollAndZoomIntoView([existing]);
+    figma.ui.postMessage({ message: 'The installer progress board already exists. Showing it without changing your edits.' });
+    return;
+  }
+  const margin = 60;
+  const gapX = 48;
+  const rowH = INSTALLER_H + 72;
+  const columns = 3;
+  const boardW = margin * 2 + columns * INSTALLER_W + (columns - 1) * gapX;
+  const screensTop = 120;
+  const barsTop = screensTop + 2 * rowH + 24;
+  const boardH = barsTop + 36 + 5 * 40 + margin;
+  let maxX = 0;
+  for (const child of figma.currentPage.children) maxX = Math.max(maxX, child.x + child.width);
+  const board = frame(INSTALLER_BOARD, maxX + 240, 0, boardW, boardH, WIN.canvas, 16);
+  board.strokes = [fill(WIN.line)];
+  board.strokeWeight = 1;
+  figma.currentPage.appendChild(board);
+  text('Title', board, 'Glance for Windows · Install progress', margin, 32, 22, WIN.text, 'semibold');
+  text('Subtitle', board, 'Custom Setup window (replaces the default Inno Setup wizard look). Six states, the progress bar states and a spec.',
+       margin, 66, 12, WIN.secondary);
+
+  INSTALLER_SCREENS.forEach((screen, index) => {
+    const col = index % columns;
+    const row = Math.floor(index / columns);
+    const x = margin + col * (INSTALLER_W + gapX);
+    const y = screensTop + row * rowH;
+    text('Label / ' + screen.label, board, screen.label, x, y, 13, screen.key === 'failed' ? WIN.failure : WIN.text, 'semibold');
+    const win = createInstallerScreen(screen, x, y + 28);
+    board.appendChild(win);
+  });
+
+  createInstallerBarStates(board, margin, barsTop);
+  const specX = margin + 310 + INSTALLER_BAR_W + 80;
+  text('Spec Title', board, 'Spec', specX, barsTop, 14, WIN.text, 'semibold');
+  const spec = text('Spec', board, INSTALLER_SPEC.map(line => '•  ' + line).join('\n'), specX, barsTop + 36, 12, WIN.secondary, 'regular',
+                    boardW - specX - margin, 'LEFT');
+  spec.lineHeight = { unit: 'PIXELS', value: 20 };
+
+  figma.currentPage.selection = [board];
+  figma.viewport.scrollAndZoomIntoView([board]);
+  figma.ui.postMessage({ message: 'Created the Windows installer progress board: 6 states, bar states and a spec.' });
+  figma.notify('Installer progress board created');
+}
+
 figma.ui.onmessage = async message => {
   if (message.type === 'close') {
     figma.closePlugin();
@@ -8883,6 +9279,16 @@ figma.ui.onmessage = async message => {
       console.error(error);
       figma.ui.postMessage({ message: 'Task Running Motion failed: ' + (error && error.message ? error.message : String(error)) });
       figma.notify('Task Running Motion failed', { error: true });
+    }
+  }
+  if (message.type === 'generate-installer-progress') {
+    try {
+      await generateInstallerProgress();
+    } catch (error) {
+      console.error(error);
+      figma.ui.postMessage({ message: 'Installer progress board failed: ' +
+        (error && error.message ? error.message : String(error)) });
+      figma.notify('Installer progress board failed', { error: true });
     }
   }
   if (message.type === 'generate-toast') {

@@ -31,7 +31,7 @@ def artwork(kind, lang):
     return ''.join(parts)
 
 
-def render_home(lang, snapshot, dmg, version, size, checksum):
+def render_home(lang, snapshot, dmg, version, size, checksum, win):
     sections = COPY[lang]['sections']
     def section(prefix):
         return next(s for s in sections if s['name'].startswith(prefix))['texts']
@@ -43,7 +43,10 @@ def render_home(lang, snapshot, dmg, version, size, checksum):
         return f'<p class="home-label">{get(rows, "Section label")}</p>'
     def download(rows):
         button = next(v for k, v in rows if k in ('Download for Mac', '下载 Mac 版', '下载 Mac 版 →') or k.startswith('Download'))
-        return f'<a class="btn btn-primary" href="{dmg}">{text(button)} <span aria-hidden="true">↓</span></a>'
+        return f'<a class="btn btn-primary" href="{dmg}">{text(button)} <span aria-hidden="true">↓</span></a>' + windows_button
+    windows_label = {'zh': '下载 Windows 版', 'en': 'Download for Windows', 'ja': 'Windows 版を入手', 'de': 'Für Windows laden'}[lang]
+    windows_button = (f'<a class="btn btn-ghost" href="{escape(win["setup"]["url"])}" data-download-cta="home" '
+                      f'data-app-version="{escape(win["version"])}">{escape(windows_label)} <span aria-hidden="true">↓</span></a>')
     play, pause = {'zh': ('播放演示', '暂停演示'), 'en': ('Play demo', 'Pause demo'), 'ja': ('デモを再生', 'デモを一時停止'), 'de': ('Demo abspielen', 'Demo pausieren')}[lang]
     def media(key):
         base = f'/assets/video/widgets/{key}-{lang}'
@@ -100,7 +103,9 @@ def render_home(lang, snapshot, dmg, version, size, checksum):
     out.append(f'</div><p class="home-disclosure">{get(rows,"Pricing disclosure")}</p><script id="home-pricing" type="application/json">{json.dumps(pricing).replace("<", chr(92)+"u003c")}</script></section>')
     rows = section('08 ')
     guide = next(v for k,v in rows if k.startswith('Link /'))
-    out.append(f'<section id="download" class="home-download wrap"><div>{label(rows)}<h2>{get(rows,"Download headline")}</h2></div><div><p>{get(rows,"Download description")}</p><div class="home-actions">{download(rows)}<a href="/install/">{text(guide)}</a></div><p class="home-disclosure">{text(value(rows,"Download system requirements").replace("1.0.4",version))} · {size}</p><p class="home-disclosure">'+{'zh':'已通过 Apple 公证','en':'Notarized by Apple','ja':'Apple 公証済み','de':'Von Apple notarisiert'}[lang]+f'</p><details class="download-checksum"><summary>SHA-256</summary><code>{checksum}</code></details></div></section>')
+    out.append(f'<section id="download" class="home-download wrap"><div>{label(rows)}<h2>{get(rows,"Download headline")}</h2></div><div><p>{get(rows,"Download description")}</p><div class="home-actions">{download(rows)}<a href="/install/">{text(guide)}</a></div><p class="home-disclosure">{text(value(rows,"Download system requirements").replace("1.0.4",version))} · {size}</p><p class="home-disclosure">'+{'zh':'已通过 Apple 公证','en':'Notarized by Apple','ja':'Apple 公証済み','de':'Von Apple notarisiert'}[lang]+f'</p><details class="download-checksum"><summary>SHA-256</summary><code>{checksum}</code></details>'
+               + f'<p class="home-disclosure">Glance for Windows {escape(win["version"])} · {escape(win["minimumOs"])} · {win["setup"]["size"]}</p>'
+               + f'<details class="download-checksum"><summary>SHA-256 (Windows)</summary><code>{win["setup"]["sha256"]}</code></details></div></section>')
     rows = section('09 ')
     questions = [v for k,v in rows if k.startswith('Question /')]
     out.append(f'<section class="home-faq wrap">{label(rows)}<h2>{get(rows,"FAQ headline")}</h2><div class="home-faq-grid">'+''.join(f'<details><summary>{text(q)}</summary><p>{get(rows,f"Answer / {i}")}</p></details>' for i,q in enumerate(questions))+'</div></section></div>')

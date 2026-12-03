@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Glance Setup: the custom installer (Figma "Windows Installer / Install Progress").
+    Targets .NET Framework 4.8, which ships with every Windows 10 2004+ / 11 PC, so Setup is a single
+    small exe and needs nothing installed. The app itself is embedded as a zip:
+      dotnet build -c Release -p:PayloadZip=<path to payload.zip> -p:Version=<x.y.z>
+    Built without PayloadZip, the same exe is the uninstaller that ships inside the app folder.
+    package.ps1 does both. Engine\ has no WPF and is also compiled into Glance.Tests.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <RootNamespace>Glance.Setup</RootNamespace>
+    <AssemblyName>GlanceSetup</AssemblyName>
+    <ApplicationIcon>..\Glance.App\Assets\Glance.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <AssemblyTitle>Glance Setup</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Same palette as the app (CLAUDE.md rule 24): the token dictionary is compiled in as-is. -->
+    <Page Include="..\Glance.App\Theme\Tokens.xaml" Link="Theme\Tokens.xaml" />
+    <Resource Include="..\Glance.App\Assets\Glance.ico" Link="Assets\Glance.ico" />
+    <Resource Include="..\..\..\macos\Glance\Resources\Fonts\Inter-*.otf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PayloadZip)' != ''">
+    <EmbeddedResource Include="$(PayloadZip)" LogicalName="Glance.Setup.payload.zip" />
+  </ItemGroup>
+</Project>

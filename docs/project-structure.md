@@ -14,7 +14,7 @@
 │   │   ├── legacy/              # 早期 ImageHoverPreview 工程残留
 │   │   ├── Glance.app/          # 本地构建产物，忽略提交
 │   │   └── dist/               # 本地 DMG，忽略提交
-│   └── windows/                # 占位，尚无实现
+│   └── GlanceWin/              # Windows 客户端（C# / .NET 10 / WPF），构建见其 README
 ├── server/                      # 服务端与任务执行
 │   ├── GlanceService/          # Cloudflare Worker、D1 migrations、管理后台、测试
 │   ├── glance-cli/             # Python CLI 与开发者 Worker
