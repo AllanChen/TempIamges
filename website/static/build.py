@@ -487,6 +487,13 @@ def main() -> None:
     shutil.copytree(SRC / 'assets', OUT / 'assets')
     shutil.copytree(SRC / 'download', OUT / 'download')
     shutil.copytree(SRC / 'updates', OUT / 'updates')
+    # Glance for Windows checks this once per launch and installs a newer version silently
+    # (clients/GlanceWin/src/Glance.App/Updates/AppUpdater.cs); it accepts only the R2 Setup.exe
+    # with exactly this size and SHA-256.
+    (OUT / 'updates' / 'windows.json').write_text(json.dumps({
+        "version": WIN_VERSION,
+        "setup": {k: WIN["setup"][k] for k in ("url", "bytes", "sha256")},
+    }, indent=2) + "\n", encoding="utf-8")
     paths = []
     for path, noindex, html in rendered:
         if path == '/404':
@@ -508,6 +515,8 @@ def main() -> None:
   Cache-Control: public, max-age=3600
   Content-Disposition: attachment
 /updates/appcast.xml
+  Cache-Control: no-cache
+/updates/windows.json
   Cache-Control: no-cache
 /pay/*
   Cache-Control: no-store

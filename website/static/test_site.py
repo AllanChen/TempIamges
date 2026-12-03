@@ -174,6 +174,11 @@ class SiteTests(unittest.TestCase):
         redirects = (build.OUT/'_redirects').read_text()
         self.assertIn(f"/download/windows {setup['url']} 302", redirects)
         self.assertIn(f"/download/windows-zip {archive['url']} 302", redirects)
+        # The Windows client's automatic update feed: exactly the published Setup.exe, never cached.
+        feed = json.loads((build.OUT/'updates'/'windows.json').read_text(encoding='utf-8'))
+        self.assertEqual(feed, {'version': build.WIN_VERSION,
+                                'setup': {k: setup[k] for k in ('url', 'bytes', 'sha256')}})
+        self.assertIn('/updates/windows.json\n  Cache-Control: no-cache', (build.OUT/'_headers').read_text())
 
     def test_bad_windows_release_fails(self):
         good = json.loads((build.SRC/'windows-release.json').read_text(encoding='utf-8'))
