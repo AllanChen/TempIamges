@@ -1219,3 +1219,6 @@
 "Open a video to use this Widget." = "Open a video to use this Widget.";
 "Open an image or video to use this Widget." = "Open an image or video to use this Widget.";
 "Open a compatible file to use this Widget." = "Open a compatible file to use this Widget.";
+
+"Updating…" = "Updating…";
+"Updating Glance to %@. Glance will reopen automatically." = "Updating Glance to %@. Glance will reopen automatically.";

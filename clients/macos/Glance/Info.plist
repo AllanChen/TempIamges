@@ -56,7 +56,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.1.2</string>
+	<string>1.1.6</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -69,7 +69,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>17</string>
 	<key>GlanceFeatureReleaseDate</key>
 	<string>2026-11-09T00:00:00Z</string>
 	<key>GlanceSecurityUpdate</key>
@@ -91,10 +91,9 @@
 	<string>Copyright 2026. All rights reserved.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
-	<key>SUAutomaticallyUpdate</key>
-	<false/>
+	<!-- AppUpdater explicitly checks once per launch and handles installation. -->
 	<key>SUEnableAutomaticChecks</key>
-	<true/>
+	<false/>
 	<key>SUFeedURL</key>
 	<string>https://glancepreview.com/updates/appcast.xml</string>
 	<key>SUPublicEDKey</key>

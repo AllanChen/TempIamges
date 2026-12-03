@@ -1105,3 +1105,6 @@
 "Open a video to use this Widget." = "このウィジェットを使うには、動画を開いてください。";
 "Open an image or video to use this Widget." = "このウィジェットを使うには、画像または動画を開いてください。";
 "Open a compatible file to use this Widget." = "このウィジェットを使うには、対応するファイルを開いてください。";
+
+"Updating…" = "更新中…";
+"Updating Glance to %@. Glance will reopen automatically." = "Glance %@ に更新しています。完了すると自動的に再起動します。";

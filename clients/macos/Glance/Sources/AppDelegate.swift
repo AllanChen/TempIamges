@@ -994,7 +994,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     }
 
     private func openImageInspect(infos: [MediaInfo], loaded: [LoadedMedia?], focusedIndex: Int,
-                                  preferredMode: ImageInspectSession.Mode? = nil) {
+                                  preferredMode: ImageInspectSession.Mode? = nil, autoplayVideos: Bool = true) {
         guard !infos.isEmpty else { return }
         PeekDiagnostics.recordInspectTransition()
         let restoreApp = NSWorkspace.shared.frontmostApplication
@@ -1002,7 +1002,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         imageInspectWindow = window
         window.onOpenVideo = { [weak self] info in
             self?.recordMediaInHistory([info])
-            self?.openVideoCompare(infos: [info], focusedIndex: 0)
+            self?.openVideoCompare(infos: [info], focusedIndex: 0, autoplayOnSelection: autoplayVideos)
         }
         window.onOpenContent = { [weak self, weak window] info in
             window?.closeForViewerHandoff()
@@ -1049,12 +1049,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         window.showToast("Capture saved ✓".localized + "\n" + url.path)
     }
 
-    private func openVideoCompare(infos: [MediaInfo], focusedIndex: Int = 0, startsInCompare: Bool? = nil) {
+    private func openVideoCompare(infos: [MediaInfo], focusedIndex: Int = 0, startsInCompare: Bool? = nil,
+                                  autoplayOnSelection: Bool = true) {
         guard !infos.isEmpty, infos.allSatisfy({ $0.kind == .video }) else { return }
         previewPanel?.closeWithoutAffectingContent()
         videoCompareWindow?.close()
         let window = VideoCompareWindow(infos: infos, focusedIndex: focusedIndex,
-                                        startsInCompare: startsInCompare ?? (infos.count == 2))
+                                        startsInCompare: startsInCompare ?? (infos.count == 2),
+                                        autoplayOnSelection: autoplayOnSelection)
         // Clicking a captured-frame thumbnail hands it to Image Inspect:
         // the first opens the window and later clicks append to its filmstrip.
         window?.onCaptureFrame = { [weak self] url in
@@ -1523,10 +1525,33 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
+    /// A downloaded post is one browsing session, including posts with several attachments.
+    func openDownloadedPost(_ infos: [MediaInfo]) {
+        guard !infos.isEmpty else { return }
+        recordMediaInHistory(infos)
+        if infos.allSatisfy({ $0.kind == .video }) {
+            openVideoCompare(infos: infos, startsInCompare: false, autoplayOnSelection: false)
+        } else {
+            openImageInspect(infos: infos, loaded: Array(repeating: nil, count: infos.count), focusedIndex: 0,
+                             preferredMode: infos.count == 1 ? .focus : .browse, autoplayVideos: false)
+        }
+    }
+
     /// Opens a finished Widget result in Inspect. When the original is still
     /// available it opens alongside the result (original first), with the
     /// result showing; the user enters Compare themselves.
     func openTaskOutputInInspect(_ url: URL) {
+        if let record = WidgetTaskManager.shared.completedRecord(for: url), record.isXMediaDownload {
+            record.loadDownloadedPost { [weak self] infos in
+                guard let self else { return }
+                if infos.isEmpty {
+                    self.showErrorTooltip(message: "No media to preview".localized, at: self.currentCursorAXPoint())
+                } else {
+                    self.openDownloadedPost(infos)
+                }
+            }
+            return
+        }
         let kind = Self.mediaKind(of: url)
         var infos = [MediaInfo(url: url, isLocal: url.isFileURL, kind: kind)]
         var focusedIndex = 0

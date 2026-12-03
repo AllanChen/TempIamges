@@ -1221,3 +1221,6 @@
 "Open a video to use this Widget." = "请先打开视频，再使用此 Widget。";
 "Open an image or video to use this Widget." = "请先打开图片或视频，再使用此 Widget。";
 "Open a compatible file to use this Widget." = "请先打开兼容的文件，再使用此 Widget。";
+
+"Updating…" = "更新中…";
+"Updating Glance to %@. Glance will reopen automatically." = "正在更新至 Glance %@。更新完成后会自动重新打开。";

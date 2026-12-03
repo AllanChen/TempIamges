@@ -1105,3 +1105,6 @@
 "Open a video to use this Widget." = "Öffne ein Video, um dieses Widget zu verwenden.";
 "Open an image or video to use this Widget." = "Öffne ein Bild oder Video, um dieses Widget zu verwenden.";
 "Open a compatible file to use this Widget." = "Öffne eine passende Datei, um dieses Widget zu verwenden.";
+
+"Updating…" = "Aktualisierung…";
+"Updating Glance to %@. Glance will reopen automatically." = "Glance wird auf %@ aktualisiert und anschließend automatisch neu gestartet.";

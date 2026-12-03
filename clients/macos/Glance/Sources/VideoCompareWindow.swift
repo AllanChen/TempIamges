@@ -76,6 +76,7 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
     private let pathDetector = PathDetector()
     private let trialBadge = BillingTrialBadge()
     private var currentTime = 0.0
+    private let autoplayOnSelection: Bool
     private var isPlaying = false
     private var displayedPlaybackState: Bool?
     private var playbackEnded = false
@@ -144,9 +145,10 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
     private var actionsPanel: ActionMenuPanel?
     private var widgetInputPanel: WidgetVideoInputPanel?
 
-    init?(infos: [MediaInfo], focusedIndex: Int = 0, startsInCompare: Bool = false) {
+    init?(infos: [MediaInfo], focusedIndex: Int = 0, startsInCompare: Bool = false, autoplayOnSelection: Bool = true) {
         let videos = infos.filter { $0.kind == .video }
         guard !videos.isEmpty else { return nil }
+        self.autoplayOnSelection = autoplayOnSelection
         self.infos = videos
         self.focusedIndex = min(max(0, focusedIndex), max(0, videos.count - 1))
         self.durations = Array(repeating: 0, count: videos.count)
@@ -677,7 +679,8 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
         updateWidgetTaskIndicators()
         refreshInfoPanel()
         fitWindowToActiveVideosIfNeeded()
-        updateTimeline(); layoutContent(); loadDurations(); startPlaybackImmediately()
+        updateTimeline(); layoutContent(); loadDurations()
+        if autoplayOnSelection { startPlaybackImmediately() }
     }
 
     private func startPlaybackImmediately() {

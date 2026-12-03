@@ -1,10 +1,12 @@
 import AppKit
+import AVFoundation
+import ImageIO
 import UniformTypeIdentifiers
 
 /// Runs a Widget whose command takes only text (for example an X post link),
 /// in the 静 Shizuka language of the other Widget inputs. One window carries the
-/// whole run: input, price, progress, the result in ~/Downloads/Glance, or the
-/// failure with its true credit status. The input is kept until the user edits it.
+/// input, price check, progress, and any failure with its credit status. A
+/// downloaded X post opens in Inspect once delivery completes. The input is kept until the user edits it.
 final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
     /// One panel per Widget, so a second "Run" brings the open one forward.
     private static var open: [String: TextWidgetPanel] = [:]
@@ -82,6 +84,7 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
 
     /// The run this window follows. The record appears at the click (before the
     /// price check answers), so it is matched by its text and start time.
+    private var openingResultID: UUID?
     private var trackedID: UUID?
     private var pendingText: String?
     private var submittedAt = Date.distantPast
@@ -275,7 +278,7 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
         if trackedID == nil, let pending = pendingText {
             trackedID = WidgetTaskManager.shared.records.first {
                 $0.isTextInput && $0.widgetID == widget.id && $0.commandID == command.id
-                    && $0.input?.prompt == pending && $0.createdAt >= submittedAt.addingTimeInterval(-1)
+                    && $0.input?.prompt == pending && $0.createdAt >= submittedAt
             }?.id
             // Sign-in, top-up or the price check is still in front of the run.
             if trackedID == nil, Date().timeIntervalSince(submittedAt) > 600 { pendingText = nil }
@@ -298,7 +301,6 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
             return
         }
         setStatusVisible(true)
-        let outputs = Self.outputFiles(record)
         if record.phase.isActive {
             let title: String
             switch record.phase {
@@ -314,6 +316,11 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
                        credits: record.billingStatusText, creditsColor: PanelStyle.textSecondary)
             layoutActions(right: WidgetTaskManager.shared.canCancel(record) ? [cancelTaskButton] : [])
         } else if record.phase == .completed {
+            if record.isXMediaDownload {
+                openCompletedPost(record)
+                return
+            }
+            let outputs = record.savedOutputFiles()
             let folder = record.output.map { $0.hasDirectoryPath || Self.isDirectory($0) ? $0 : $0.deletingLastPathComponent() }
             let place = folder.map { ($0.path as NSString).abbreviatingWithTildeInPath } ?? ""
             showStatus(dot: PanelStyle.success, title: "Widget completed".localized,
@@ -386,15 +393,21 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
         return FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
     }
 
-    /// Files the run saved: the folder's contents for several outputs, else the one file.
-    private static func outputFiles(_ record: WidgetTaskRecord) -> [URL] {
-        guard let output = record.output else { return [] }
-        guard isDirectory(output) else {
-            return FileManager.default.fileExists(atPath: output.path) ? [output] : []
+    private func openCompletedPost(_ record: WidgetTaskRecord) {
+        guard openingResultID != record.id else { return }
+        openingResultID = record.id
+        record.loadDownloadedPost { [weak self] infos in
+            guard let self, Self.open[self.widget.id] === self, self.trackedID == record.id else { return }
+            if !infos.isEmpty, let app = NSApp.delegate as? AppDelegate {
+                self.close()
+                app.openDownloadedPost(infos)
+            } else {
+                self.showStatus(dot: PanelStyle.failure, title: "No media to preview".localized, value: "",
+                                progress: nil, detail: record.output?.path ?? "", credits: record.billingStatusText,
+                                creditsColor: PanelStyle.textSecondary)
+                self.layoutActions(right: [self.revealButton])
+            }
         }
-        let items = (try? FileManager.default.contentsOfDirectory(at: output, includingPropertiesForKeys: nil,
-                                                                  options: [.skipsHiddenFiles])) ?? []
-        return items.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 
     private static func isMedia(_ url: URL) -> Bool {
@@ -441,9 +454,11 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
 
     @objc private func retryTapped() {
         if let record = trackedRecord, record.input?.prompt == inputText {
-            trackedID = nil
-            pendingText = inputText
-            submittedAt = Date()
+            if record.settlementOutcome == nil {
+                trackedID = nil
+                pendingText = inputText
+                submittedAt = Date()
+            }
             WidgetTaskManager.shared.retry(record.id, over: self)
             refresh()
         } else {
@@ -458,20 +473,53 @@ final class TextWidgetPanel: NSPanel, NSTextViewDelegate {
 
     @objc private func revealTapped() {
         guard let record = trackedRecord else { return }
-        let files = Self.outputFiles(record)
+        let files = record.savedOutputFiles()
         if !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files) }
         else if let output = record.output { NSWorkspace.shared.activateFileViewerSelecting([output]) }
     }
 
     @objc private func openTapped() {
         guard let record = trackedRecord else { return }
-        let media = Self.outputFiles(record).filter(Self.isMedia)
+        let media = record.savedOutputFiles().filter(Self.isMedia)
         guard !media.isEmpty else { return }
         (NSApp.delegate as? AppDelegate)?.openMediaFromHome(media)
     }
 
     @objc private func closeTapped() { close() }
     @objc private func minimizeTapped() { miniaturize(nil) }
+}
+
+extension WidgetTaskRecord {
+    var isXMediaDownload: Bool { widgetID == "7f8e8c9e-d1f7-4300-94fd-12219ca2e2a6" && commandID == "run" }
+
+    func savedOutputFiles() -> [URL] {
+        guard let output else { return [] }
+        var directory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: output.path, isDirectory: &directory) else { return [] }
+        if !directory.boolValue { return [output] }
+        let items = (try? FileManager.default.contentsOfDirectory(at: output, includingPropertiesForKeys: nil,
+                                                                  options: [.skipsHiddenFiles])) ?? []
+        return items.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+    }
+
+    func loadDownloadedPost(completion: @escaping ([MediaInfo]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let infos = savedOutputFiles().compactMap { url -> MediaInfo? in
+                let type = UTType(filenameExtension: url.pathExtension)
+                let kind: MediaInfo.Kind
+                if type?.conforms(to: .movie) == true { kind = .video }
+                else if type?.conforms(to: .image) == true { kind = .image }
+                // Some CDNs deliver a generic filename and application/octet-stream.
+                else if let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 0 {
+                    kind = .image
+                } else if !AVURLAsset(url: url).tracks(withMediaType: .video).isEmpty {
+                    kind = .video
+                } else { return nil }
+                return MediaInfo(url: url, isLocal: true, kind: kind)
+            }
+            DispatchQueue.main.async { completion(infos) }
+        }
+    }
 }
 
 /// Top-origin root so the frames above read as drawn.

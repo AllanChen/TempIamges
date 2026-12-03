@@ -384,6 +384,22 @@ final class WidgetTaskClient {
         }
     }
 
+    /// A generic CDN filename can prevent AVPlayer from opening an otherwise valid MP4.
+    static func mediaFileExtension(for file: URL, source: URL, suggested: String) -> String {
+        for ext in [suggested, source.pathExtension] {
+            if let type = UTType(filenameExtension: ext),
+               type.conforms(to: .image) || type.conforms(to: .movie) || type.conforms(to: .audio) { return ext }
+        }
+        if let image = CGImageSourceCreateWithURL(file as CFURL, nil),
+           let identifier = CGImageSourceGetType(image),
+           let ext = UTType(identifier as String)?.preferredFilenameExtension { return ext }
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return suggested }
+        defer { try? handle.close() }
+        if let header = try? handle.read(upToCount: 12), header.count == 12,
+           header[4..<8].elementsEqual("ftyp".utf8) { return "mp4" }
+        return suggested
+    }
+
     /// Reject HTTP error pages and empty/non-media downloads before confirming delivery.
     static func validateDownload(_ file: URL, response: URLResponse?, allowedTypes: [String]?) throws {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
@@ -817,7 +833,8 @@ final class WidgetTaskClient {
                     try Self.validateDownload(temporary, response: response, allowedTypes: artifact.type.map { [$0] })
                     let mimeExtension = response?.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
                     let ext = mimeExtension ?? (artifact.type == "audio" ? "m4a" : artifact.type == "video" ? "mp4" : "png")
-                    let destination = folder.appendingPathComponent("result-\(index + 1).\(ext)")
+                    let mediaExtension = Self.mediaFileExtension(for: temporary, source: url, suggested: ext)
+                    let destination = folder.appendingPathComponent("result-\(index + 1).\(mediaExtension)")
                     try FileManager.default.moveItem(at: temporary, to: destination)
                     save(index + 1)
                 } catch { completion(.failure(error)) }

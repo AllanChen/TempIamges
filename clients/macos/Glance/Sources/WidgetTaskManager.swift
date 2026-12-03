@@ -372,7 +372,7 @@ final class WidgetTaskManager {
             guard let temporary, error == nil else { self.update(id, phase: .failed, progress: 0, error: error?.localizedDescription); return }
             do {
                 try WidgetTaskClient.validateDownload(temporary, response: response, allowedTypes: allowedTypes)
-                let destination = try self.destinationURL(for: id, response: response, fallback: url)
+                let destination = try self.destinationURL(for: id, temporary: temporary, response: response, fallback: url)
                 try FileManager.default.moveItem(at: temporary, to: destination)
                 self.finish(id, output: destination, remoteURL: url)
             } catch { self.update(id, phase: .failed, progress: 0, error: error.localizedDescription) }
@@ -392,13 +392,16 @@ final class WidgetTaskManager {
         return stem.isEmpty || stem == "-" ? command : "\(stem).\(command)"
     }
 
-    private func destinationURL(for id: UUID, response: URLResponse?, fallback: URL) throws -> URL {
+    private func destinationURL(for id: UUID, temporary: URL, response: URLResponse?, fallback: URL) throws -> URL {
         let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first!.appendingPathComponent("Glance", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let suggested = response?.suggestedFilename.map { URL(fileURLWithPath: $0).pathExtension }
         let mimeExtension = response?.mimeType.flatMap { UTType(mimeType: $0)?.preferredFilenameExtension }
-        let ext = suggested?.isEmpty == false ? suggested! : (mimeExtension ?? (fallback.pathExtension.isEmpty ? "bin" : fallback.pathExtension))
+        let initialExtension = suggested?.isEmpty == false ? suggested! : (mimeExtension ?? (fallback.pathExtension.isEmpty ? "bin" : fallback.pathExtension))
         let record = records.first(where: { $0.id == id })
+        let ext = record?.isXMediaDownload == true
+            ? WidgetTaskClient.mediaFileExtension(for: temporary, source: fallback, suggested: initialExtension)
+            : initialExtension
         let base = Self.resultBaseName(source: record?.source, commandName: record?.commandName ?? "Widget Result")
         var destination = folder.appendingPathComponent("\(base).\(ext)"); var suffix = 2
         while FileManager.default.fileExists(atPath: destination.path) { destination = folder.appendingPathComponent("\(base) \(suffix).\(ext)"); suffix += 1 }
