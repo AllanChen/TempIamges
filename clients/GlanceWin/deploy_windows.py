@@ -83,7 +83,9 @@ def publish_packages(client, manifest, wrangler):
 
 
 def website(bash, checkout, mode):
-    subprocess.run([str(bash), "website/static/deploy.sh", mode], cwd=checkout, check=True)
+    # Run the committed LF script even when the Windows checkout uses CRLF.
+    script = git("show", "HEAD:website/static/deploy.sh", cwd=checkout)
+    subprocess.run([str(bash), "-c", script, "website/static/deploy.sh", mode], cwd=checkout, check=True)
 
 
 def finish_site(bash, manifest):

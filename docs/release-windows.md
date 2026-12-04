@@ -12,7 +12,7 @@ python clients/GlanceWin/deploy_windows.py
 
 如果 `Directory.Build.props` 已准备了更高版本，默认使用该版本；否则递增已发布 Windows 版本的补丁号。可以传入版本，例如 `0.2.0`。中断后运行 `python clients/GlanceWin/deploy_windows.py --resume 0.2.0`，复用已打包的文件。输出的发行提交仅包含 Windows 项目版本和 `website/static/src/windows-release.json`。
 
-发布机需要 Python 3.12+、.NET 10 SDK、.NET Framework 4.8 打包工具、Git for Windows（含 Bash）、Windows PowerShell、curl 和 Node.js 22+。首次配置时，运行 `npm install -g wrangler@4` 和 `wrangler login`，授权访问 Glance 的 R2 桶和 Pages 项目。Git 需要能推送发行标签和 `main`。脚本已内置 Glance 的 Cloudflare 账户 ID。
+发布机需要 Python 3.12+、.NET 10 SDK、.NET Framework 4.8 打包工具、Git for Windows（含 Bash）、Windows PowerShell、curl 和 Node.js 22+。首次配置时，运行 `npm install -g wrangler@4` 和 `wrangler login --scopes account:read user:read workers:write pages:write`，授权访问 Glance 的 R2 桶和 Pages 项目。Git 需要能推送发行标签和 `main`。脚本已内置 Glance 的 Cloudflare 账户 ID。
 
 脚本在 Windows 上测试、打包，以 `windows-v<版本>` Git 标签锁定本次发行的文件哈希，再上传 Setup.exe 和便携 ZIP，回读并校验。网站预检通过后推送清单，自动发布官网，核对下载按钮和自动更新源。标签出现后用同一份包重试；不同内容需要新的版本号。
 

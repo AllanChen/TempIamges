@@ -52,6 +52,7 @@ if __name__ == "__main__":
     try:
         main()
     except HTTPError as error:
-        sys.exit(f"Cannot read Pages project 'glance' (HTTP {error.code}). Check account and Pages permissions.")
+        sys.exit(f"Cannot read Pages project 'glance' (HTTP {error.code}). Check account and Pages permissions. "
+                 "For a Wrangler login, run: wrangler login --scopes account:read user:read workers:write pages:write")
     except (KeyError, ValueError, OSError, URLError) as error:
         sys.exit(f"Cannot check Cloudflare Pages: {error}")
