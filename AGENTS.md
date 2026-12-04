@@ -15,7 +15,7 @@ When the user explicitly requests operating supported desktop software, read
 Read [spec.md](spec.md) and [docs/project-structure.md](docs/project-structure.md) before moving files or adding a new module.
 
 - macOS production code: `clients/macos/Glance/`; platform scripts: `clients/macos/scripts/`.
-- Windows client (C# / .NET 10 / WPF): `clients/GlanceWin/`; build and package with `clients/GlanceWin/run.py` and `clients/GlanceWin/package.ps1`.
+- Windows client (C# / .NET 10 / WPF): `clients/GlanceWin/`; build and package with `clients/GlanceWin/run.py` and `clients/GlanceWin/package.ps1`. For production releases, follow the [Windows release procedure in spec.md](spec.md#02-windows-客户端正式发布).
 - API, admin and database: `server/GlanceService/`; CLI/Worker: `server/glance-cli/`; Widget projects: `server/widgets/`.
 - Production website: `website/static/`; retained React/Vinext site: `website/app/`; SEO: `website/seo/`.
 - Product and engineering documentation: `docs/`.

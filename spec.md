@@ -14,7 +14,7 @@
 │   │   ├── legacy/              # 早期 ImageHoverPreview 工程残留
 │   │   ├── Glance.app/          # 本地构建产物，忽略提交
 │   │   └── dist/               # 本地 DMG，忽略提交
-│   └── windows/                # 占位，尚无实现
+│   └── GlanceWin/              # Windows 客户端、安装程序与发布脚本
 ├── server/                      # 服务端与任务执行
 │   ├── GlanceService/          # Cloudflare Worker、D1 migrations、管理后台、测试
 │   ├── glance-cli/             # Python CLI 与开发者 Worker
@@ -45,7 +45,7 @@
 | 类别 | 入口 | 关联 |
 |---|---|---|
 | macOS 客户端 | [clients/macos](clients/macos/README.md) | 通过 HTTPS 调用服务端，通过 `glance://` 接收认证／支付回跳 |
-| Windows 客户端 | [clients/GlanceWin](clients/GlanceWin/README.md) | C# / .NET 10 / WPF；与 macOS 共用同一服务端接口，打包脚本 `clients/GlanceWin/package.ps1` |
+| Windows 客户端 | [clients/GlanceWin](clients/GlanceWin/README.md) | C# / .NET 10 / WPF，本地打包用 `package.ps1`，发布到官网用 [deploy_windows.py](clients/GlanceWin/deploy_windows.py) |
 | 服务端 | [server](server/README.md) | API、账户、支付、Widget 市场、任务队列与执行器 |
 | 官网 | [website](website/README.md) | 当前生产源为 `website/static/`，连接 API、下载与支付返回页 |
 | 文档 | [docs](docs/README.md) | 产品、架构、安装、计费、审计和历史记录 |
@@ -67,6 +67,22 @@
 ### 0.1 官网发行准备（2026-10-29）
 
 已实现 5 人独立账号授权、账户删除清理、五币种订单与沙盒／正式授权隔离；服务端迁移 0020–0023 已部署。macOS 源码接入团队／账户菜单及 Sparkle 更新，尚待用户构建验收。线上仍为沙盒且关闭公开销售；部署证据、正式收款切换条件和已知视频限制统一见 [上线清单](docs/launch-readiness.md)。
+
+### 0.2 Windows 客户端正式发布
+
+用户明确要求把 Windows 版发布到官网时，在 Windows x64 发布机的仓库根目录运行：
+
+```powershell
+git switch main
+git pull --ff-only origin main
+python clients/GlanceWin/deploy_windows.py
+```
+
+脚本从已提交的 `main` 选择下一发行版本，调用 `package.ps1` 测试并生成安装版 Setup.exe 和免安装 ZIP。它用 `windows-v<版本>` 标签锁定文件哈希，将两份文件上传至 Cloudflare R2 并回读校验，再发布 Cloudflare Pages。整个流程在 Windows 上完成，官网沿用已发布的 Mac 安装包。换机所需工具及 Wrangler 登录权限见 [Windows 发布机配置](docs/release-windows.md#独立发布脚本)。
+
+发布中断时，运行 `python clients/GlanceWin/deploy_windows.py --resume <当次版本号>`。脚本会复用已打包的文件。若发行清单已推送到 `main`，则直接核验线上文件并继续发布官网。
+
+**上线验收**以正式域名 `glancepreview.com` 为准。`/download/windows` 和 `/download/windows-zip` 分别指向本次安装版和便携版，`/updates/windows.json` 的版本、安装包 URL、字节数及 SHA-256 与 [Windows 发行清单](website/static/src/windows-release.json) 一致。脚本完成这些检查后才报告发布成功。
 
 ## 1. 项目概述 (Overview)
 
