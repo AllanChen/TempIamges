@@ -32,7 +32,7 @@ for key in ('SUFeedURL','SUPublicEDKey','SURequireSignedFeed','SUVerifyUpdateBef
 PYINFO
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 [[ "$VERSION" =~ ^[A-Za-z0-9._-]+$ ]] || exit 1
-OUT="$ROOT/clients/macos/dist/updates"
+OUT="${GLANCE_PACKAGE_DIR:-$ROOT/clients/macos/dist/updates}"
 mkdir -p "$OUT"
 DMG="$OUT/Glance-$VERSION.dmg"
 [[ ! -e "$DMG" ]] || { echo 'Version archive already exists; increment version instead of replacing it'; exit 1; }

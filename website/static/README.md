@@ -13,7 +13,19 @@ website/static/deploy.sh --publish
 
 需要 Python 3.12+、Node、Xcode 命令行工具。正式发布还需 Wrangler 以及环境中的 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。可以用 `PYTHON`、`NODE`、`WRANGLER` 指定工具的绝对路径。
 
-发布新 macOS 版本时，在同一提交中更新 `build.py` 的版本和日期、下载重定向、签名的 `src/updates/appcast.xml` 与对应的 `.dmg.sha256`。把已公证的安装包放在 `clients/macos/dist/updates/`，也可以通过 `GLANCE_RELEASE_DIR` 指定本机发行目录。只更新网站内容时，脚本会从官网下载已有安装包并核对仓库记录的 SHA-256。Windows 下载与更新清单来自 `src/windows-release.json`。
+**发布新版 Glance macOS 并同步官网**，在已配置签名和公证凭据的 Apple Silicon 发布机上，从仓库根目录运行：
+
+```sh
+git switch main
+git pull --ff-only origin main
+clients/macos/scripts/deploy-release.sh
+```
+
+默认将补丁版本与 build 各加一。要指定版本，运行 `clients/macos/scripts/deploy-release.sh 1.2.0`。脚本从已提交的源码构建，在独立工作区签名、公证并生成 Sparkle 更新源，预检网站，通过后推送发行提交、部署并验证官网。产物位于 `clients/macos/dist/releases/<版本>/package/`。中断后用 `--resume <版本>` 继续，打包完成的版本会复用同一份 DMG。
+
+默认使用团队 `4C8WK3Z8YZ` 的 Developer ID Application 证书、公证配置 `glance-notary` 和本地 `infomation/sparkle-update-key.txt`。可通过 `GLANCE_SIGN_IDENTITY`、`GLANCE_NOTARY_PROFILE`、`GLANCE_UPDATE_KEY_FILE` 指定 Glance 发行凭据。发布机需要向 Git 远端 `main` 推送的权限。
+
+只更新网站内容时，脚本会从官网下载已有安装包并核对仓库记录的 SHA-256，也可用 `GLANCE_RELEASE_DIR` 指定现有安装包目录。网站从签名 appcast 读取 macOS 版本和日期，Windows 下载与更新清单来自 `src/windows-release.json`。
 
 脚本从公开 API 刷新 Widget 与价格快照，构建多语言页面、文章、sitemap 和两个平台的更新源，运行网站测试。使用 `--publish` 时会核对 Cloudflare 项目、部署 Pages 并回读正式域名验证文件。编辑好的文章随源码发布。
 

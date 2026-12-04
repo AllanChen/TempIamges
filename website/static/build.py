@@ -9,6 +9,8 @@ copies src/assets, and writes Pages control files.
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
 import sys
 import re
 import shutil
@@ -31,11 +33,15 @@ SAME_AS = [SUPPORT_X_URL, TELEGRAM_URL, "https://www.macosmenubar.com/glance-pre
            "https://www.indiehackers.com/product/glance-preview"]
 SUPPORT_X_HANDLE = "@Sir03834855"
 SUPPORT_X = f'<a href="{SUPPORT_X_URL}" target="_blank" rel="noopener">{SUPPORT_X_HANDLE}</a>'
-VERSION = "1.1.6"
+# The signed appcast supplies both the download version and its release date.
+SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+release = max(ET.parse(SRC / "updates/appcast.xml").findall("./channel/item"),
+              key=lambda item: int(item.findtext(SPARKLE + "version")))
+VERSION = release.findtext(SPARKLE + "shortVersionString")
 DMG = f"/download/Glance-{VERSION}.dmg"
 # A pre-release version keeps beta positioning; a final version must ship a notarized DMG.
 PRERELEASE = "-" in VERSION
-UPDATED = "2026-12-03"
+UPDATED = parsedate_to_datetime(release.findtext("pubDate")).date().isoformat()
 # IndexNow ownership key. It is public by design: the deploy script pings
 # api.indexnow.org with changed URLs, and engines verify it at /<key>.txt.
 INDEXNOW_KEY = "909a04701230a0b72c22faa5c10d16e1"
@@ -662,6 +668,9 @@ def main() -> None:
   Cache-Control: no-store
   X-Robots-Tag: noindex
 """, encoding="utf-8")
+    retired = sorted(p.name.removesuffix(".sha256") for p in (SRC / "updates").glob("Glance-*.dmg.sha256")
+                     if p.name != f"Glance-{VERSION}.dmg.sha256")
+    retired_links = "".join(f"/{prefix}/{name} {DMG} 302\n" for name in retired for prefix in ("download", "updates"))
     (OUT / "_redirects").write_text(f"""/refund /refunds/ 301
 /refund/ /refunds/ 301
 /Glance-1.0.0.dmg {DMG} 302
@@ -685,7 +694,9 @@ def main() -> None:
 /updates/Glance-1.1.3.dmg {DMG} 302
 /download/Glance-1.1.4.dmg {DMG} 302
 /updates/Glance-1.1.4.dmg {DMG} 302
-/download {DMG} 302
+/download/Glance-1.1.5.dmg {DMG} 302
+/updates/Glance-1.1.5.dmg {DMG} 302
+{retired_links}/download {DMG} 302
 /download/ {DMG} 302
 /download/windows {WIN["setup"]["url"]} 302
 /download/windows-zip {WIN["zip"]["url"]} 302
