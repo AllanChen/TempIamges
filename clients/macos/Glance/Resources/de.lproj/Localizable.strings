@@ -1108,3 +1108,6 @@
 
 "Updating…" = "Aktualisierung…";
 "Updating Glance to %@. Glance will reopen automatically." = "Glance wird auf %@ aktualisiert und anschließend automatisch neu gestartet.";
+"The update signature could not be verified." = "Die Signatur des Updates konnte nicht überprüft werden.";
+"Glance %@ is available." = "Glance %@ ist verfügbar.";
+"This version requires a manual download." = "Diese Version muss manuell heruntergeladen werden.";

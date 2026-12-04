@@ -2,23 +2,40 @@ import AppKit
 import Sparkle
 
 @MainActor
-final class AppUpdater {
+final class AppUpdater: NSObject, NSMenuItemValidation {
     static let shared = AppUpdater()
-    private let updater = SPUUpdater(hostBundle: .main, applicationBundle: .main,
-                                     userDriver: LaunchUpdateDriver(), delegate: nil)
+    private let driver = LaunchUpdateDriver()
+    private lazy var updater = SPUUpdater(hostBundle: .main, applicationBundle: .main,
+                                          userDriver: driver, delegate: nil)
     private var started = false
 
     func start() {
-        guard !started else { return }
+        check(manual: false)
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        NSApp.activate(ignoringOtherApps: true)
+        check(manual: true)
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        !updater.sessionInProgress
+    }
+
+    private func check(manual: Bool) {
+        guard !updater.sessionInProgress else { return }
         do {
-            // Older installations may still have Sparkle's periodic scheduler enabled.
-            if updater.automaticallyChecksForUpdates { updater.automaticallyChecksForUpdates = false }
-            try updater.start()
-            started = true
-            // Explicit checks also find versions skipped in previous releases.
+            if !started {
+                // Older installations may still have Sparkle's periodic scheduler enabled.
+                if updater.automaticallyChecksForUpdates { updater.automaticallyChecksForUpdates = false }
+                try updater.start()
+                started = true
+            }
+            driver.manualCheck = manual
             updater.checkForUpdates()
         } catch {
             Logger.warning("Could not start the Glance updater: \(error.localizedDescription)")
+            if manual { NSAlert(error: error).runModal() }
         }
     }
 }
@@ -26,6 +43,7 @@ final class AppUpdater {
 /// Sparkle owns compatibility checks, signature verification, installation and relaunch.
 @MainActor
 private final class LaunchUpdateDriver: NSObject, SPUUserDriver {
+    var manualCheck = false
     private var updating = false
     private lazy var notice = InspectToastWindow()
 
@@ -33,8 +51,27 @@ private final class LaunchUpdateDriver: NSObject, SPUUserDriver {
                          reply: @escaping (SPUUserUpdateChoice) -> Void) {
         guard appcastItem.signingValidationStatus == .succeeded else {
             Logger.warning("Ignoring a Glance update without a verified feed signature")
+            if manualCheck {
+                let alert = NSAlert()
+                alert.messageText = "The update signature could not be verified.".localized
+                alert.runModal()
+            }
             reply(.dismiss)
             return
+        }
+        if manualCheck {
+            let alert = NSAlert()
+            alert.messageText = String(format: "Glance %@ is available.".localized, appcastItem.displayVersionString)
+            if appcastItem.isInformationOnlyUpdate {
+                alert.informativeText = "This version requires a manual download.".localized
+            } else {
+                alert.addButton(withTitle: "Install".localized)
+                alert.addButton(withTitle: "Cancel".localized)
+            }
+            guard alert.runModal() == .alertFirstButtonReturn else {
+                reply(.dismiss)
+                return
+            }
         }
         guard !appcastItem.isInformationOnlyUpdate else {
             reply(.dismiss)
@@ -56,11 +93,12 @@ private final class LaunchUpdateDriver: NSObject, SPUUserDriver {
 
     func showUpdaterError(_ error: Error, acknowledgement: @escaping () -> Void) {
         Logger.warning("Glance update failed: \(error.localizedDescription)")
-        if updating { NSAlert(error: error).runModal() }
+        if manualCheck || updating { NSAlert(error: error).runModal() }
         acknowledgement()
     }
 
     func dismissUpdateInstallation() {
+        manualCheck = false
         if updating {
             NSApp.dockTile.badgeLabel = nil
             notice.orderOut(nil)
@@ -73,7 +111,14 @@ private final class LaunchUpdateDriver: NSObject, SPUUserDriver {
         reply(SUUpdatePermissionResponse(automaticUpdateChecks: false, sendSystemProfile: false))
     }
 
-    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) { acknowledgement() }
+    func showUpdateNotFoundWithError(_ error: Error, acknowledgement: @escaping () -> Void) {
+        if manualCheck {
+            let alert = NSAlert(error: error)
+            alert.alertStyle = .informational
+            alert.runModal()
+        }
+        acknowledgement()
+    }
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) { acknowledgement() }
 
     func showUserInitiatedUpdateCheck(cancellation: @escaping () -> Void) {}

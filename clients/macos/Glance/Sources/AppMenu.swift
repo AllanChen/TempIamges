@@ -7,13 +7,16 @@ import UniformTypeIdentifiers
 /// that handle a key equivalent themselves (Home, Image/Video Inspect) still
 /// get it first.
 extension AppDelegate {
-    func setupMainMenu() {
+    @MainActor func setupMainMenu() {
         let mainMenu = NSMenu()
 
         // Glance
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Glance")
         appMenu.addItem(menuItem("About Glance", #selector(showAboutFromMenu(_:)), target: self))
+        #if !MAS
+        appMenu.addItem(menuItem("Check for Updates…", #selector(AppUpdater.checkForUpdates(_:)), target: AppUpdater.shared))
+        #endif
         appMenu.addItem(menuItem("Buy Glance Pro…", #selector(openProFromMenu(_:)), target: self))
         #if MAS
         appMenu.addItem(menuItem("Restore Purchases", #selector(restorePurchasesFromMenu(_:)), target: self))

@@ -77,7 +77,7 @@ class StatusBarController: NSObject, NSMenuDelegate {
         updateMenuBarIcon()
     }
 
-    @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
+    @MainActor @objc private func statusItemClicked(_ sender: NSStatusBarButton) {
         let event = NSApp.currentEvent
         let isRightClick = event?.type == .rightMouseUp
             || (event?.modifierFlags.contains(.control) ?? false)
@@ -101,13 +101,18 @@ class StatusBarController: NSObject, NSMenuDelegate {
 
     /// Minimal right-click safety net so the app is always quittable even if
     /// the panel misbehaves.
-    private func showFallbackMenu() {
+    @MainActor private func showFallbackMenu() {
         let fallback = NSMenu()
         fallback.appearance = PanelStyle.windowAppearance
         let home = NSMenuItem(title: "Open Home".localized, action: #selector(openHome), keyEquivalent: "")
         home.target = self; fallback.addItem(home)
         let prefs = NSMenuItem(title: "Preferences...".localized, action: #selector(openPreferences), keyEquivalent: "")
         prefs.target = self; fallback.addItem(prefs)
+        #if !MAS
+        let updates = NSMenuItem(title: "Check for Updates…".localized, action: #selector(AppUpdater.checkForUpdates(_:)), keyEquivalent: "")
+        updates.target = AppUpdater.shared
+        fallback.addItem(updates)
+        #endif
         fallback.addItem(.separator())
         let quit = NSMenuItem(title: "Quit Glance".localized, action: #selector(quitApp), keyEquivalent: "q")
         quit.target = self; fallback.addItem(quit)

@@ -1222,3 +1222,6 @@
 
 "Updating…" = "Updating…";
 "Updating Glance to %@. Glance will reopen automatically." = "Updating Glance to %@. Glance will reopen automatically.";
+"The update signature could not be verified." = "The update signature could not be verified.";
+"Glance %@ is available." = "Glance %@ is available.";
+"This version requires a manual download." = "This version requires a manual download.";

@@ -1296,7 +1296,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         NotificationCenter.default.post(name: .preferencesDidChange, object: nil)
     }
 
-    @objc private func languageChanged() {
+    @MainActor @objc private func languageChanged() {
         setupMainMenu()
         Logger.info("AppDelegate: Language changed to \(Preferences.shared.appLanguage.rawValue)")
         if let oldWindow = preferencesWindow {

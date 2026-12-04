@@ -1108,3 +1108,6 @@
 
 "Updating…" = "更新中…";
 "Updating Glance to %@. Glance will reopen automatically." = "Glance %@ に更新しています。完了すると自動的に再起動します。";
+"The update signature could not be verified." = "アップデートの署名を検証できませんでした。";
+"Glance %@ is available." = "Glance %@ を利用できます。";
+"This version requires a manual download." = "このバージョンは手動でダウンロードしてください。";

@@ -1224,3 +1224,6 @@
 
 "Updating…" = "更新中…";
 "Updating Glance to %@. Glance will reopen automatically." = "正在更新至 Glance %@。更新完成后会自动重新打开。";
+"The update signature could not be verified." = "无法验证更新签名。";
+"Glance %@ is available." = "Glance %@ 已可用。";
+"This version requires a manual download." = "此版本需要手动下载。";
