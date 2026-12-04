@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 import build
 import content
 from localize import localize
+from verify_published_page import matches
 
 
 class Document(HTMLParser):
@@ -28,6 +29,16 @@ class Document(HTMLParser):
 
 
 class SiteTests(unittest.TestCase):
+    def test_published_html_preserves_downloads_and_contact_address(self):
+        expected = b'<a href="/download/windows">Download</a><a href="mailto:support@glancepreview.com">support@glancepreview.com</a>'
+        encoded = b'5a292f2a2a35282e1a3d363b34393f2a283f2c333f2d74393537'
+        live = (b'<a href="/download/windows">Download</a><a href="/cdn-cgi/l/email-protection#' + encoded
+                + b'"><span class="__cf_email__" data-cfemail="' + encoded + b'">[email&#160;protected]</span></a>'
+                + b'<script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script>')
+        self.assertTrue(matches(expected, live))
+        self.assertFalse(matches(expected, live.replace(b"/download/windows", b"/old")))
+        self.assertFalse(matches(expected, live.replace(encoded, encoded[:-2] + b"00", 1)))
+
     @classmethod
     def setUpClass(cls):
         cls.pages = {('/' + p.relative_to(build.OUT).as_posix().removesuffix('index.html')): Document(p)

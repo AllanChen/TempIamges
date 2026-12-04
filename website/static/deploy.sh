@@ -128,7 +128,10 @@ for file in public/download/*.dmg public/updates/*.{xml,json,dmg} public/sitemap
     path=${file#public/}
     url="$site/${path%index.html}?release=$commit"
     for attempt in 1 2 3 4 5 6; do
-        if curl -fsSL --retry 1 --max-time 180 "$url" -o "$tmp/live" && cmp -s "$file" "$tmp/live"; then break; fi
+        if curl -fsSL --retry 1 --max-time 180 "$url" -o "$tmp/live"; then
+            if cmp -s "$file" "$tmp/live"; then break; fi
+            if [[ "$file" == *.html ]] && "$python" verify_published_page.py "$file" "$tmp/live"; then break; fi
+        fi
         if [[ "$attempt" == 6 ]]; then echo "Deployment submitted; live verification failed for $url" >&2; exit 1; fi
         sleep 5
     done
