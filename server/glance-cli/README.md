@@ -15,14 +15,14 @@ glance --help
 
 下面的步骤适用于在本仓库里开发 CLI 本身。
 
-在仓库根目录可直接运行 `./glance-cli-run.sh`。脚本每次都会在 `.venv` 中重新安装当前源码，然后退出；不会自动启动 Worker。需要运行命令时可传入参数，例如 `./glance-cli-run.sh widget list`；脚本保留当前工作目录，因此也能从 `server/widgets/` 目录运行 `../glance-cli-run.sh widget init`。需要 Worker 时，开发者自行运行 `.venv/bin/glance worker`。
+先安装 uv，然后在仓库根目录运行 `bash glance-cli-run.sh worker`。脚本首次使用 uv 创建根目录的 `.venv`，已有环境会复用，以保留 Widget 登记的解释器路径。每次运行都会用 uv 在该环境中安装当前 CLI 源码和 `server/glance-cli/requirements.txt` 声明的共享依赖，成功后才执行传入的命令。无参数运行只准备环境。脚本保留调用者的工作目录，也可从 `server/widgets/` 运行 `../glance-cli-run.sh widget init`。
 
-在仓库根目录创建虚拟环境后安装当前源码：
+从仓库根目录开始开发 Widget：
 
 ```bash
-python3 -m venv .venv
+bash glance-cli-run.sh
 source .venv/bin/activate
-python -m pip install -e ./glance-cli
+cd server/widgets
 glance widget init
 cd <生成的 UUID 文件夹>
 glance widget test
@@ -148,7 +148,7 @@ glance worker logs --follow
 - 服务端明确返回 failed / expired / cancelled / completed 后清理本机记录；仅登录或领取凭证失效时停止执行并保留记录，不把未知结果当作成功或已退款。
 - 空白文本、空文件、缺失文件或类型不符的输出不能报为成功。远端 URL 能否下载、结果是否可被用户使用，仍需客户端交付校验；CLI 的文件类型检查不等于完整媒体解码或质量评估。
 
-更新本仓库的 CLI 后，运行 `./glance-cli-run.sh` 安装当前源码，再由开发者重新启动 `.venv/bin/glance worker`。脚本不会自动重启已运行的 Worker。无需为 CLI 更新重新发布 Widget 或部署服务端；服务端需已包含失败退款迁移和超时清理。
+更新本仓库的 CLI 后，停止旧 Worker，再运行 `bash glance-cli-run.sh worker` 加载当前源码和依赖。无需为 CLI 更新重新发布 Widget 或部署服务端；服务端需已包含失败退款迁移和超时清理。
 
 CLI 数据放在 `~/.config/glance/`，可通过 `GLANCE_CLI_HOME` 调整。开发或本地联调可通过 `GLANCE_API_URL` 指向其他 GlanceService。这个包尚未上传到 PyPI。
 

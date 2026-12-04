@@ -1,0 +1,3 @@
+# Shared environment for the repository Worker and bundled Widgets.
+requests>=2.31,<3
+Pillow>=12.0,<13

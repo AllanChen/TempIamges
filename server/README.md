@@ -8,7 +8,7 @@
 
 关系：macOS 客户端 → API 创建任务 → CLI Worker 拉取任务并执行 Widget → 回传结果 → 客户端接收结果。官网使用 API 提供账户与价格相关数据；支付回调由 API 处理。
 
-根目录 `./glance-cli-run.sh` 转发到本目录脚本，使用根目录 `.venv/` 安装 `server/glance-cli/`，不自动启动 Worker。
+根目录 `./glance-cli-run.sh` 转发到本目录脚本，使用 uv 在根目录 `.venv/` 安装 CLI 和共享依赖。运行 `bash glance-cli-run.sh worker` 启动 Worker。
 
 非 UI 检查（仓库根目录）：
 

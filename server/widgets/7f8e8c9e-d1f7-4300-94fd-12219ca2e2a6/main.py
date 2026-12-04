@@ -3,7 +3,8 @@
 Input: the post URL or tweet ID (parameters.prompt), e.g. "https://x.com/user/status/123...".
 The tweet is resolved through X's public syndication API, with the fxtwitter mirror as a
 fallback. Every photo and the best-quality MP4 variant of every video is downloaded into
-GLANCE_TASK_OUTPUT_DIR and returned as image/video outputs.
+GLANCE_TASK_OUTPUT_DIR and returned as image/video outputs. Videos too large to upload
+are returned using their resolved media URL.
 """
 
 import argparse
@@ -44,6 +45,10 @@ class TweetNotFoundError(Exception):
 
 class NoMediaError(Exception):
     """The post exists but contains no image or video."""
+
+
+class MediaTooLargeError(ValueError):
+    """The media exceeds the per-file upload limit."""
 
 
 def parse_tweet_id(text: str) -> str:
@@ -173,13 +178,16 @@ def download(url: str, destination: Path) -> None:
     with requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT,
                       stream=True) as response:
         response.raise_for_status()
+        length = response.headers.get("Content-Length", "")
+        if (response.headers.get("Content-Encoding", "identity").lower() == "identity"
+                and length.isdecimal() and int(length) > MAX_BYTES):
+            raise MediaTooLargeError(f"媒体文件超过 50 MB，无法作为结果返回：{url}")
         with destination.open("wb") as output:
             size = 0
             for chunk in response.iter_content(chunk_size=1024 * 1024):
                 size += len(chunk)
                 if size > MAX_BYTES:
-                    destination.unlink(missing_ok=True)
-                    raise ValueError(f"媒体文件超过 50 MB，无法作为结果返回：{url}")
+                    raise MediaTooLargeError(f"媒体文件超过 50 MB，无法作为结果返回：{url}")
                 output.write(chunk)
     if destination.stat().st_size == 0:
         destination.unlink(missing_ok=True)
@@ -204,16 +212,24 @@ def run_download(tweet_id: str, output_dir: Path) -> list:
         for attempt in range(1, MAX_RETRIES + 1):
             try:
                 download(url, destination)
+            except MediaTooLargeError:
+                destination.unlink(missing_ok=True)
+                if kind != "video":
+                    raise
+                outputs.append({"type": "video", "url": url})
+                logger.info("视频超过 50 MB，返回原始视频链接：%s", destination.name)
                 break
             except ValueError:
-                raise  # over-limit files are a permanent condition
+                raise
             except Exception:
                 if attempt == MAX_RETRIES:
                     raise
                 logger.warning("Download attempt %d/%d failed for %s; retrying",
                                attempt, MAX_RETRIES, url, exc_info=True)
-        logger.info("Downloaded %s (%d bytes)", destination.name, destination.stat().st_size)
-        outputs.append({"type": kind, "path": str(destination)})
+            else:
+                logger.info("Downloaded %s (%d bytes)", destination.name, destination.stat().st_size)
+                outputs.append({"type": kind, "path": str(destination)})
+                break
     return outputs
 
 
