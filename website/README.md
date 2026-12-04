@@ -13,4 +13,4 @@ python3 -m unittest discover -s website/static -p 'test_*.py'
 node --check website/static/src/assets/site.js
 ```
 
-部署目录为 `website/static/`，输出为 `public/`，并包含 `functions/`。本次整理未部署；若外部 CI 保存了旧目录 `website-static`，下次发布前应改为 `website/static`。实际发布步骤见 static/README.md。
+官网源码与发布记录统一在 `main`。使用 [官网发布脚本](static/README.md#发布) 构建、校验和部署。

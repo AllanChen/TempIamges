@@ -21,6 +21,8 @@ Read [spec.md](spec.md) and [docs/project-structure.md](docs/project-structure.m
 - Product and engineering documentation: `docs/`.
 - App screens, Figma plugin and UI specifications: `design/app/`; promotional assets and videos: `design/marketing/`; website design evidence: `design/website/`.
 
+Website source and reviewed multilingual articles live on `main`. Use `website/static/deploy.sh --check` for preflight and `--publish` for an explicitly requested production release.
+
 Keep root `run.sh`, `run`, and `glance-cli-run.sh` as forwarding entry points. New screenshots, media, prototypes and build outputs belong in their category, not the repository root. Preserve hidden tool configuration and local environments unless the task requires migrating them.
 
 When paths change, update scripts, CI, asset references and relative documentation links together. Do not change API routes, identifiers, prices or deployment state as a side effect of a filesystem move. Preserve unrelated working-tree changes. Consult [the migration record](docs/repository-reorganization.md) for current verification commands and local registration considerations.

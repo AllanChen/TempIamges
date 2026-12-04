@@ -2,23 +2,20 @@
 
 正式站点：<https://glancepreview.com/>。Cloudflare Pages 项目：`glance`，生产分支：`main`。
 
-## 构建与检查
+## 发布
+
+在发布 Mac 上从仓库根目录运行。默认检查当前 Git 提交，临时目录会在结束时清理。正式发布使用与远端 `main` 一致的提交。
 
 ```sh
-python3 website/static/refresh_public_snapshot.py
-python3 website/static/build.py
-python3 -m unittest discover -s website/static -p 'test_*.py'
-node --check website/static/src/assets/site.js
-node --check website/static/functions/_middleware.js
-node --test website/static/test_middleware.cjs website/static/test_presentation.cjs website/static/test_analytics.cjs
-git diff --check
+website/static/deploy.sh --check
+website/static/deploy.sh --publish
 ```
 
-这是官网的静态生成流程，不构建或启动 macOS App。使用 Python 3.12 或更新版本。
+需要 Python 3.12+、Node、Xcode 命令行工具。正式发布还需 Wrangler 以及环境中的 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。可以用 `PYTHON`、`NODE`、`WRANGLER` 指定工具的绝对路径。
 
-`build.py` 要求现有发行包位于 `src/download/Glance-1.0.4.dmg`。DMG 由 Git 忽略；在新工作区中准备发行包时，应核对正式安装页公布的 SHA-256，不能用空文件代替。正式版本还必须出现在签名 appcast 中，且引用的安装包及差分包必须存在、大小匹配；不要直接上传其他工作区的旧 public 目录。
+发布新 macOS 版本时，在同一提交中更新 `build.py` 的版本和日期、下载重定向、签名的 `src/updates/appcast.xml` 与对应的 `.dmg.sha256`。把已公证的安装包放在 `clients/macos/dist/updates/`，也可以通过 `GLANCE_RELEASE_DIR` 指定本机发行目录。只更新网站内容时，脚本会从官网下载已有安装包并核对仓库记录的 SHA-256。Windows 下载与更新清单来自 `src/windows-release.json`。
 
-`refresh_public_snapshot.py` 从公开 API 更新 `src/public-snapshot.json`。每次发布前运行，确认 Widget 名称、计费单位和销售状态与服务端一致。构建器用它生成无需 JavaScript 即可阅读的 Widget 列表和当前定价状态；浏览器加载后仍向 API 获取实时数据。刷新失败时不要沿用旧快照发布价格变化。
+脚本从公开 API 刷新 Widget 与价格快照，构建多语言页面、文章、sitemap 和两个平台的更新源，运行网站测试。使用 `--publish` 时会核对 Cloudflare 项目、部署 Pages 并回读正式域名验证文件。编辑好的文章随源码发布。
 
 ## 页面与语言
 
@@ -39,15 +36,3 @@ git diff --check
 - Pages 的 `.pages.dev` 预览域名通过中间件响应头设置 `noindex`，正式域名保持可索引。
 - 同一路径出现多个源文件时构建失败，防止页面和索引规则被覆盖。
 - 不统一刷新 sitemap 的 `lastmod`；目前省略该可选字段。
-
-## 发布
-
-确认 Cloudflare 凭据与账户已经通过环境变量配置，且目标项目域名包含 `glancepreview.com` 后，在本目录执行：
-
-```sh
-wrangler pages deploy public --project-name glance --branch main --commit-dirty=true
-```
-
-发布必须在 `website/static/` 中执行，以便包含 `functions/_middleware.js` 的域名跳转规则。不要把账户密钥写进源码或提交到 Git。发布后核对 `/`、`/en/`、语言子页面、sitemap、robots、支付页 `noindex`、下载校验值和域名跳转。
-
-SEO 调研与发布记录位于 [`../seo/`](../seo/)。

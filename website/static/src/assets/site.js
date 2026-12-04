@@ -4,18 +4,16 @@
   var root = document.documentElement;
 
   // The URL and generated HTML determine language; language links navigate.
-  // Japanese and German pages reuse English media where no localized file exists.
   function switchMedia(lang) {
     document.querySelectorAll('img[data-src-en]').forEach(function (img) {
-      var src = img.getAttribute('data-src-' + lang) || img.getAttribute('data-src-en');
+      var src = img.getAttribute('data-src-' + lang);
       if (src && img.getAttribute('src') !== src) img.setAttribute('src', src);
     });
     document.querySelectorAll('video[data-video-en]').forEach(function (video) {
-      var media = video.getAttribute('data-video-' + lang) ? lang : 'en';
-      var src = video.getAttribute('data-video-' + media);
+      var src = video.getAttribute('data-video-' + lang);
       if (!src || video.getAttribute('src') === src) return;
       var time = video.currentTime || 0;
-      video.poster = video.getAttribute('data-poster-' + media);
+      video.poster = video.getAttribute('data-poster-' + lang);
       video.src = src;
       video.load();
       if (time) video.addEventListener('loadedmetadata', function resume() {
@@ -84,15 +82,7 @@
       headers:{'Content-Type':'text/plain;charset=UTF-8'}, body:JSON.stringify(payload)}).catch(function () {});
   }
   trackWebsite('page_view');
-  // Language menu: close on an outside click or Escape.
-  function closeLanguageMenus(except) {
-    document.querySelectorAll('details.lang-menu[open]').forEach(function (menu) {
-      if (menu !== except) menu.removeAttribute('open');
-    });
-  }
-  document.addEventListener('keydown', function (event) { if (event.key === 'Escape') closeLanguageMenus(null); });
   document.addEventListener('click', function (event) {
-    closeLanguageMenus(event.target.closest && event.target.closest('details.lang-menu'));
     var link = event.target.closest && event.target.closest('a,button[data-currency]');
     if (!link) return;
     var target, placement = link.closest('header') ? 'header' : link.closest('footer') ? 'footer' : 'content';
@@ -104,7 +94,7 @@
     else {
       var url; try { url = new URL(link.href, location.href); } catch (_) { return; }
       if (url.origin !== location.origin) return;
-      if (link.classList && link.classList.contains('lang-option')) target = 'language';
+      if (link.classList && link.classList.contains('lang-toggle')) target = 'language';
       else if (url.hash === '#download') target = 'download_section';
       else if (url.hash === '#loop') target = 'features';
       else if (['pricing','install','widgets','ai-models','home'].includes(pageKey(url.pathname))) target = pageKey(url.pathname);
@@ -128,17 +118,17 @@
     if (text != null) node.textContent = text;
     return node;
   }
-  // Japanese and German fall back to English (including Widget names and summaries).
-  function both(tag, cls, zh, en, ja, de) {
-    var text = language === 'zh' ? zh : language === 'ja' && ja != null ? ja : language === 'de' && de != null ? de : en;
-    var node = el(tag, cls, text);
-    node.setAttribute('lang', language === 'zh' || text !== en ? language : 'en');
+  function both(tag, cls, zh, en) {
+    var node = el(tag, cls, language === 'zh' ? zh : en);
+    node.setAttribute('lang', language);
     return node;
   }
 
   // Live Widget catalog: names, summaries and per-run credit prices come from
   // the same service the app uses, so the site never drifts from Admin.
   function renderWidgets(target, widgets) {
+    // Extra languages keep the server-rendered, translated cards.
+    if (language !== 'zh' && language !== 'en' && target.children.length) return;
     target.textContent = '';
     var limit = Number(target.getAttribute('data-limit') || 0);
     widgets.filter(function (w) { return w.name && w.name !== 'My Widget'; })
@@ -158,25 +148,21 @@
         var cost = Number(w.creditCost == null ? 1 : w.creditCost);
         var duration = w.billing && w.billing.mode === 'duration' && Number(w.billing.unitSeconds);
         var price = el('span', 'price' + (cost === 0 ? ' free' : ''));
-        price.appendChild(cost === 0 ? both('span', '', '免费', 'Free', '無料', 'Kostenlos') : duration ?
-          both('span', '', cost + ' 点 / ' + duration + ' 秒', cost + ' credits / ' + duration + ' sec',
-            cost + ' クレジット / ' + duration + ' 秒', cost + ' Credits / ' + duration + ' s') :
-          both('span', '', cost + ' 点 / 次', cost + ' credits / run', cost + ' クレジット / 回', cost + ' Credits / Ausführung'));
+        price.appendChild(cost === 0 ? both('span', '', '免费', 'Free') : duration ?
+          both('span', '', cost + ' 点 / ' + duration + ' 秒', cost + ' credits / ' + duration + ' sec') :
+          both('span', '', cost + ' 点 / 次', cost + ' credits / run'));
         top.appendChild(price);
         body.appendChild(top);
         body.appendChild(both('p', '', w.summary || '', en.summary || w.summary || ''));
         var meta = el('div', 'meta');
         var uploads = w.privacy && w.privacy.uploadsMedia;
         meta.appendChild(both('span', '', uploads ? '运行时上传所选媒体到云端处理' : '在 Glance 服务端处理',
-          uploads ? 'Uploads the selected media for cloud processing' : 'Processed by Glance servers',
-          uploads ? '実行時に選択したメディアをクラウドにアップロードして処理' : 'Glance のサーバーで処理',
-          uploads ? 'Lädt die ausgewählten Medien zur Verarbeitung in die Cloud hoch' : 'Wird auf Glance-Servern verarbeitet'));
+          uploads ? 'Uploads the selected media for cloud processing' : 'Processed by Glance servers'));
         body.appendChild(meta);
         card.appendChild(body);
         target.appendChild(card);
       });
-    if (!target.children.length) target.appendChild(both('p', 'notice', '暂无可用的 Widget。', 'No Widgets are available right now.',
-      '現在利用できる Widget はありません。', 'Derzeit sind keine Widgets verfügbar.'));
+    if (!target.children.length) target.appendChild(both('p', 'notice', '暂无可用的 Widget。', 'No Widgets are available right now.'));
   }
   var widgetTargets = document.querySelectorAll('[data-widgets]');
   if (widgetTargets.length) {
@@ -189,8 +175,7 @@
       .catch(function () {
         widgetTargets.forEach(function (t) {
           if (!t.children.length) {
-            t.appendChild(both('p', 'notice', 'Widget 列表暂时无法加载，请稍后刷新。', 'The Widget list could not be loaded. Please refresh in a moment.',
-              'Widget の一覧を読み込めませんでした。しばらくしてから再読み込みしてください。', 'Die Widget-Liste konnte nicht geladen werden. Bitte lade die Seite gleich neu.'));
+            t.appendChild(both('p', 'notice', 'Widget 列表暂时无法加载，请稍后刷新。', 'The Widget list could not be loaded. Please refresh in a moment.'));
           }
         });
       });
@@ -201,7 +186,7 @@
   var fallbackNode = document.getElementById('pricing-fallback');
   if (fallbackNode) {
     var pricing = JSON.parse(fallbackNode.textContent);
-    var currency = language === 'en' ? 'USD' : 'CNY';
+    var currency = {zh: 'CNY', ja: 'JPY', de: 'EUR'}[language] || 'USD';
     var money = function (cents, cur) {
       if (cents == null) return null;
       var value = cents / (cur === 'JPY' ? 1 : 100);
@@ -242,8 +227,8 @@
           n.appendChild(row);
         });
         if (!tiers.length) n.appendChild(both('p', 'notice',
-          purchasesOpen ? '价格尚未公布。' : '内测期间应用内购买尚未开放。',
-          purchasesOpen ? 'Prices are not published yet.' : 'In-app purchases are not open during this beta.'));
+          purchasesOpen ? '价格尚未公布。' : '支付功能暂时不可用。',
+          purchasesOpen ? 'Prices are not published yet.' : 'Payments are temporarily unavailable.'));
       });
       document.querySelectorAll('[data-pro-launch]').forEach(function (n) {
         n.hidden = !anyDiscount;
@@ -265,8 +250,8 @@
           n.appendChild(pack);
         });
         if (!packs.length) n.appendChild(both('p', 'notice',
-          purchasesOpen ? '点数包价格尚未公布。' : '内测期间应用内购买尚未开放。',
-          purchasesOpen ? 'Credit pack prices are not published yet.' : 'In-app purchases are not open during this beta.'));
+          purchasesOpen ? '点数包价格尚未公布。' : '支付功能暂时不可用。',
+          purchasesOpen ? 'Credit pack prices are not published yet.' : 'Payments are temporarily unavailable.'));
       });
       document.querySelectorAll('[data-config]').forEach(function (n) {
         var v = pricing[n.getAttribute('data-config')];

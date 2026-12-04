@@ -31,6 +31,11 @@ def artwork(kind, lang):
     return ''.join(parts)
 
 
+# Screen readers and search engines read the product name as part of the main heading;
+# the visible two-line headline stays exactly as designed.
+BRAND_PREFIX = {"zh": "Glance Preview：", "en": "Glance Preview: ", "ja": "Glance Preview：", "de": "Glance Preview: "}
+
+
 def render_home(lang, snapshot, dmg, version, size, checksum, win):
     sections = COPY[lang]['sections']
     def section(prefix):
@@ -41,12 +46,16 @@ def render_home(lang, snapshot, dmg, version, size, checksum, win):
         return text(value(rows, key))
     def label(rows):
         return f'<p class="home-label">{get(rows, "Section label")}</p>'
-    def download(rows):
-        button = next(v for k, v in rows if k in ('Download for Mac', '下载 Mac 版', '下载 Mac 版 →') or k.startswith('Download'))
-        return f'<a class="btn btn-primary" href="{dmg}">{text(button)} <span aria-hidden="true">↓</span></a>' + windows_button
     windows_label = {'zh': '下载 Windows 版', 'en': 'Download for Windows', 'ja': 'Windows 版を入手', 'de': 'Für Windows laden'}[lang]
     windows_button = (f'<a class="btn btn-ghost" href="{escape(win["setup"]["url"])}" data-download-cta="home" '
                       f'data-app-version="{escape(win["version"])}">{escape(windows_label)} <span aria-hidden="true">↓</span></a>')
+    def download(rows):
+        keys = [k for k, _ in rows]
+        # The download section also has "Download headline/description" rows; never use those as the button label.
+        key = next((k for k in ('Download for Mac', '下载 Mac 版', '下载 Mac 版 →') if k in keys), None) or next(
+            k for k in keys if k.startswith('Download') and k not in ('Download headline', 'Download description', 'Download system requirements'))
+        button = value(rows, key)
+        return f'<a class="btn btn-primary" href="{dmg}" download data-download-cta="home" data-app-version="{escape(version)}">{text(button)} <span aria-hidden="true">↓</span></a>' + windows_button
     play, pause = {'zh': ('播放演示', '暂停演示'), 'en': ('Play demo', 'Pause demo'), 'ja': ('デモを再生', 'デモを一時停止'), 'de': ('Demo abspielen', 'Demo pausieren')}[lang]
     def media(key):
         base = f'/assets/video/widgets/{key}-{lang}'
@@ -75,7 +84,7 @@ def render_home(lang, snapshot, dmg, version, size, checksum, win):
                   f'<a href="{base}.mp4">{escape(play)}</a></video>'
                   f'<button class="promo-control" type="button" hidden data-play="{escape(play)}" data-pause="{escape(pause)}" aria-label="{escape(play)}" aria-pressed="false">{icon}<span class="control-label">{escape(play)}</span></button></figure>')
     h = section('02 ')
-    out = [f'<div class="home-page"><section class="home-hero wrap">{label(h)}<div class="home-hero-grid"><div class="home-hero-copy"><h1>{get(h,"Hero headline")}</h1><p class="home-lead">{get(h,"Hero description")}</p><div class="home-actions">{download(h)}<a href="/#loop">{get(h,"Link / Widget demonstrations")}</a></div></div><div class="home-product" role="img" aria-label="{escape(value(h,"Product caption"))}">{artwork("hero",lang)}<p class="product-caption">{get(h,"Product caption")}</p></div></div><div class="home-facts">' + ''.join(f'<span>{get(h,f"Free start fact {i}")}</span>' for i in range(1,4)) + '</div></section>']
+    out = [f'<div class="home-page"><section class="home-hero wrap">{label(h)}<div class="home-hero-grid"><div class="home-hero-copy"><h1><span class="visually-hidden">{escape(BRAND_PREFIX.get(lang, "Glance Preview: "))}</span>{get(h,"Hero headline")}</h1><p class="home-lead">{get(h,"Hero description")}</p><div class="home-actions">{download(h)}<a href="/#loop">{get(h,"Link / Widget demonstrations")}</a></div></div><div class="home-product" role="img" aria-label="{escape(value(h,"Product caption"))}">{artwork("hero",lang)}<p class="product-caption">{get(h,"Product caption")}</p></div></div><div class="home-facts">' + ''.join(f'<span>{get(h,f"Free start fact {i}")}</span>' for i in range(1,4)) + '</div></section>']
     intro = section('03 ')
     out.append(f'<section id="loop" class="home-intro wrap"><div>{label(intro)}<h2>{get(intro,"Workflow headline")}</h2></div><p>{get(intro,"Workflow introduction")}</p></section>')
     for i, (prefix, key) in enumerate((('04.1','background'), ('04.2','compare'), ('04.3','expand'), ('06 ','outfit'))):
@@ -99,7 +108,7 @@ def render_home(lang, snapshot, dmg, version, size, checksum, win):
     plan_names = [v for k,v in rows if k.startswith('Plan name /')]
     links = [v for k,v in rows if k.startswith('Link /')]
     for i in range(3):
-        out.append(f'<article><h3>{text(plan_names[i])}</h3><p class="home-price" data-home-price="{i}">{text(prices[i])}</p><p class="plan-term">{get(rows,f"Plan term / {i}")}</p><p>{get(rows,f"Plan description / {i}")}</p><a href="{dmg if i==0 else "/pricing/"}">{text(links[i])}</a></article>')
+        out.append(f'<article><h3>{text(plan_names[i])}</h3><p class="home-price" data-home-price="{i}">{text(prices[i])}</p><p class="plan-term">{get(rows,f"Plan term / {i}")}</p><p>{get(rows,f"Plan description / {i}")}</p><a href="{dmg if i==0 else "/pricing/"}"{(' download data-download-cta="home" data-app-version="' + escape(version) + '"') if i==0 else ""}>{text(links[i])}</a></article>')
     out.append(f'</div><p class="home-disclosure">{get(rows,"Pricing disclosure")}</p><script id="home-pricing" type="application/json">{json.dumps(pricing).replace("<", chr(92)+"u003c")}</script></section>')
     rows = section('08 ')
     guide = next(v for k,v in rows if k.startswith('Link /'))
