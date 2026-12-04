@@ -19,9 +19,9 @@ version_pattern='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 cd "$root"
 [[ "$(git branch --show-current)" == main ]] || die 'Run this script from the main checkout.'
-: "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare Pages account ID}"
-: "${CLOUDFLARE_API_TOKEN:?Set the Cloudflare Pages token}"
-command -v "${WRANGLER:-wrangler}" >/dev/null || die 'Install Wrangler or set WRANGLER.'
+command -v "${WRANGLER:-wrangler}" >/dev/null || die 'Install Wrangler or put its bin directory on PATH, then run wrangler login.'
+CLOUDFLARE_ACCOUNT_ID=$("${PYTHON:-python3}" "$root/website/static/pages-account.py")
+export CLOUDFLARE_ACCOUNT_ID
 base="$root/clients/macos/dist/releases"
 mkdir -p "$base"
 mkdir "$base/.deploy-lock" 2>/dev/null || die "Release in progress; if interrupted, check before removing $base/.deploy-lock"
@@ -52,6 +52,16 @@ else
 fi
 state="$base/$version"
 work="$state/source"
+if [[ ! -d "$state/package" ]]; then
+    : "${GLANCE_SIGN_IDENTITY:=Developer ID Application: yongjian chen (4C8WK3Z8YZ)}"
+    : "${GLANCE_NOTARY_PROFILE:=glance-notary}"
+    : "${GLANCE_UPDATE_KEY_FILE:=$root/infomation/sparkle-update-key.txt}"
+    export GLANCE_SIGN_IDENTITY GLANCE_NOTARY_PROFILE GLANCE_UPDATE_KEY_FILE
+    [[ "$GLANCE_SIGN_IDENTITY" == 'Developer ID Application:'* && -r "$GLANCE_UPDATE_KEY_FILE" ]] ||
+        die "Check the Developer ID identity and Glance Sparkle key at $GLANCE_UPDATE_KEY_FILE (override with GLANCE_UPDATE_KEY_FILE)."
+    xcrun notarytool history --keychain-profile "$GLANCE_NOTARY_PROFILE" >/dev/null ||
+        die "Configure the Apple notary profile with: xcrun notarytool store-credentials $GLANCE_NOTARY_PROFILE"
+fi
 if [[ "$mode" == new ]]; then
     mkdir "$state" || die "Version $version already has local release state. Use --resume $version."
     git worktree add --detach "$work" "$remote"
@@ -68,13 +78,6 @@ feed=website/static/src/updates
 name="Glance-$version.dmg"
 export GLANCE_RELEASE_DIR="$state/package"
 if [[ ! -d "$GLANCE_RELEASE_DIR" ]]; then
-    : "${GLANCE_SIGN_IDENTITY:=Developer ID Application: yongjian chen (4C8WK3Z8YZ)}"
-    : "${GLANCE_NOTARY_PROFILE:=glance-notary}"
-    : "${GLANCE_UPDATE_KEY_FILE:=$root/infomation/sparkle-update-key.txt}"
-    export GLANCE_SIGN_IDENTITY GLANCE_NOTARY_PROFILE GLANCE_UPDATE_KEY_FILE
-    [[ "$GLANCE_SIGN_IDENTITY" == 'Developer ID Application:'* && -r "$GLANCE_UPDATE_KEY_FILE" ]] ||
-        die 'Set GLANCE_SIGN_IDENTITY and GLANCE_UPDATE_KEY_FILE to the Glance release credentials.'
-    xcrun notarytool history --keychain-profile "$GLANCE_NOTARY_PROFILE" >/dev/null
     /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$plist"
     /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $build" "$plist"
     GLANCE_DMG=0 clients/macos/Glance/build.sh Release

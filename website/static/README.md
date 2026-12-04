@@ -11,7 +11,7 @@ website/static/deploy.sh --check
 website/static/deploy.sh --publish
 ```
 
-需要 Python 3.12+、Node、Xcode 命令行工具。正式发布还需 Wrangler 以及环境中的 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。可以用 `PYTHON`、`NODE`、`WRANGLER` 指定工具的绝对路径。
+需要 Python 3.12+、Node、Xcode 命令行工具。正式发布使用 Wrangler。交互发布机先运行 `wrangler login`；只有一个可见账户时脚本会自动选择，有多个时用 `CLOUDFLARE_ACCOUNT_ID` 指定所属账户。无人值守发布可同时设置 `CLOUDFLARE_ACCOUNT_ID` 和具有 Pages 编辑权限的 `CLOUDFLARE_API_TOKEN`。可以用 `PYTHON`、`NODE`、`WRANGLER` 指定工具的绝对路径。
 
 **发布新版 Glance macOS 并同步官网**，在已配置签名和公证凭据的 Apple Silicon 发布机上，从仓库根目录运行：
 

@@ -21,8 +21,8 @@ node=${NODE:-node}
 wrangler=${WRANGLER:-wrangler}
 if [[ "$mode" == --publish ]]; then
     command -v "$wrangler" >/dev/null || { echo 'Install Wrangler or set WRANGLER.' >&2; exit 1; }
-    : "${CLOUDFLARE_ACCOUNT_ID:?Set the account ID for the glance Pages project}"
-    : "${CLOUDFLARE_API_TOKEN:?Set a Pages deployment token for that account}"
+    CLOUDFLARE_ACCOUNT_ID=$("$python" "$root/website/static/pages-account.py")
+    export CLOUDFLARE_ACCOUNT_ID
     remote_head=$(git -C "$root" ls-remote --exit-code origin refs/heads/main | cut -f1)
     [[ "$commit" == "$remote_head" ]] || { echo 'Publish the current origin/main commit.' >&2; exit 1; }
 fi
@@ -86,17 +86,6 @@ if [[ "$mode" == --check ]]; then
     exit 0
 fi
 
-# Confirm the selected account and project actually own the production domain.
-"$python" - <<'PY'
-import json, os, urllib.request
-account = os.environ["CLOUDFLARE_ACCOUNT_ID"]
-request = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{account}/pages/projects/glance",
-                                 headers={"Authorization": "Bearer " + os.environ["CLOUDFLARE_API_TOKEN"]})
-with urllib.request.urlopen(request, timeout=30) as response:
-    project = json.load(response)["result"]
-if project["production_branch"] != "main" or "glancepreview.com" not in project["domains"]:
-    raise SystemExit("Cloudflare project does not match the production domain and branch.")
-PY
 # Pages replaces the whole site. A platform release may only carry forward the
 # other platform's currently public update feed.
 if [[ -n "${GLANCE_RELEASE_PLATFORM:-}" ]]; then
