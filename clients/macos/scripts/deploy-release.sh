@@ -102,5 +102,5 @@ if [[ "$(git rev-parse HEAD)" != "$remote" ]]; then
     website/static/deploy.sh --check
     git push origin HEAD:refs/heads/main
 fi
-website/static/deploy.sh --publish
+GLANCE_RELEASE_PLATFORM=macos website/static/deploy.sh --publish
 git -C "$root" merge --ff-only "$(git rev-parse HEAD)"

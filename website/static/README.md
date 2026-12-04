@@ -25,6 +25,14 @@ clients/macos/scripts/deploy-release.sh
 
 默认使用团队 `4C8WK3Z8YZ` 的 Developer ID Application 证书、公证配置 `glance-notary` 和本地 `infomation/sparkle-update-key.txt`。可通过 `GLANCE_SIGN_IDENTITY`、`GLANCE_NOTARY_PROFILE`、`GLANCE_UPDATE_KEY_FILE` 指定 Glance 发行凭据。发布机需要向 Git 远端 `main` 推送的权限。
 
+**发布 Glance for Windows**，在 Windows x64 发布机的仓库根目录运行：
+
+```powershell
+python clients/GlanceWin/deploy_windows.py
+```
+
+Windows 脚本使用自己的版本号和构建目录。它运行 `package.ps1` 的测试与打包步骤，上传 Setup.exe 和便携 ZIP，校验公开下载的大小与 SHA-256，再提交 Windows 发行信息，并通过 SSH 调用官网发布机更新 Pages。指定版本用 `python clients/GlanceWin/deploy_windows.py 0.2.0`，重试用 `python clients/GlanceWin/deploy_windows.py --resume 0.2.0`。详见 [Windows 发布机配置](../../docs/release-windows.md#独立发布脚本)。
+
 只更新网站内容时，脚本会从官网下载已有安装包并核对仓库记录的 SHA-256，也可用 `GLANCE_RELEASE_DIR` 指定现有安装包目录。网站从签名 appcast 读取 macOS 版本和日期，Windows 下载与更新清单来自 `src/windows-release.json`。
 
 脚本从公开 API 刷新 Widget 与价格快照，构建多语言页面、文章、sitemap 和两个平台的更新源，运行网站测试。使用 `--publish` 时会核对 Cloudflare 项目、部署 Pages 并回读正式域名验证文件。编辑好的文章随源码发布。

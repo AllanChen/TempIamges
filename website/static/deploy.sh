@@ -27,7 +27,18 @@ if [[ "$mode" == --publish ]]; then
     [[ "$commit" == "$remote_head" ]] || { echo 'Publish the current origin/main commit.' >&2; exit 1; }
 fi
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+publish_lock=
+cleanup() {
+    if [[ -n "$publish_lock" ]]; then rmdir "$publish_lock"; fi
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+if [[ "$mode" == --publish ]]; then
+    common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir)
+    lock="$common/glance-pages-publish.lock"
+    mkdir "$lock" || { echo "Another Pages release is active. After a forced stop, check before removing $lock." >&2; exit 1; }
+    publish_lock=$lock
+fi
 git clone --quiet --shared --no-checkout "$root" "$tmp/site"
 git -C "$tmp/site" sparse-checkout set website/static
 git -C "$tmp/site" checkout --quiet --detach "$commit"
@@ -86,6 +97,28 @@ with urllib.request.urlopen(request, timeout=30) as response:
 if project["production_branch"] != "main" or "glancepreview.com" not in project["domains"]:
     raise SystemExit("Cloudflare project does not match the production domain and branch.")
 PY
+# Pages replaces the whole site. A platform release may only carry forward the
+# other platform's currently public update feed.
+if [[ -n "${GLANCE_RELEASE_PLATFORM:-}" ]]; then
+    case "$GLANCE_RELEASE_PLATFORM" in
+        macos) other=windows.json ;;
+        windows) other=appcast.xml ;;
+        *) echo "Unknown release platform: $GLANCE_RELEASE_PLATFORM" >&2; exit 1 ;;
+    esac
+    curl -fsSL --retry 2 --max-time 60 "$site/updates/$other?preflight=$commit" -o "$tmp/other-feed"
+    "$python" - "$other" "$tmp/other-feed" <<'PYFEED'
+import json, sys
+from pathlib import Path
+name, live = sys.argv[1:]
+local = Path("public/updates", name).read_bytes()
+current = Path(live).read_bytes()
+matching = json.loads(local) == json.loads(current) if name.endswith(".json") else local == current
+if not matching:
+    sys.exit(f"Other platform feed {name} differs from production. Finish its pending deployment first.")
+PYFEED
+fi
+remote_head=$(git -C "$root" ls-remote --exit-code origin refs/heads/main | cut -f1)
+[[ "$commit" == "$remote_head" ]] || { echo 'Remote main changed during preflight; retry from the current release commit.' >&2; exit 1; }
 "$wrangler" pages deploy public --project-name glance --branch main --commit-hash "$commit" --commit-dirty=true
 for file in public/download/*.dmg public/updates/*.{xml,json,dmg} public/sitemap.xml public/en/index.html; do
     [[ -f "$file" ]] || continue
