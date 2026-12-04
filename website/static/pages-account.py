@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from urllib.error import HTTPError, URLError
@@ -10,7 +11,7 @@ from urllib.request import Request, urlopen
 
 def wrangler_json(*args):
     cli = os.environ.get("WRANGLER", "wrangler")
-    result = subprocess.run([cli, *args, "--json"], stdout=subprocess.PIPE, check=False)
+    result = subprocess.run([shutil.which(cli) or cli, *args, "--json"], stdout=subprocess.PIPE, check=False)
     if result.returncode:
         sys.exit("Wrangler authentication failed. Run 'wrangler login' on the release Mac, "
                  "or configure CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.")

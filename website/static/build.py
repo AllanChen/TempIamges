@@ -9,6 +9,7 @@ copies src/assets, and writes Pages control files.
 from __future__ import annotations
 
 import json
+import os
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
 import sys
@@ -491,8 +492,20 @@ DMG_SIZE, DMG_SHA256 = dmg_facts()
 
 
 def dmg_notarized() -> bool:
-    """True only when the published DMG carries a stapled ticket that Gatekeeper accepts."""
+    """Check new Mac releases with Gatekeeper; carry forward only the already approved public DMG on Windows."""
     import subprocess
+    if os.name == "nt" and os.environ.get("GLANCE_RELEASE_PLATFORM") == "windows":
+        import hashlib
+        def public(path):
+            return subprocess.check_output(["curl.exe", "-fsS", "--retry", "2", "--max-time", "180",
+                                            SITE + path + "?verify=" + DMG_SHA256])
+        if public("/updates/appcast.xml") != (SRC / "updates/appcast.xml").read_bytes():
+            raise SystemExit("The signed Mac update feed differs from production. Publish the Mac release first.")
+        if hashlib.sha256(public(DMG)).hexdigest() != DMG_SHA256:
+            raise SystemExit("The Mac download differs from the public DMG. A new Mac package requires Gatekeeper.")
+        install_page = public("/en/install/").decode("utf-8")
+        return (f"SHA-256: {DMG_SHA256}" in install_page
+                and "The app is notarized by Apple" in install_page)
     path = str(SRC / DMG.lstrip("/"))
     checks = (["xcrun", "stapler", "validate", path],
               ["spctl", "-a", "-t", "open", "--context", "context:primary-signature", path])

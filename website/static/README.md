@@ -31,7 +31,7 @@ clients/macos/scripts/deploy-release.sh
 python clients/GlanceWin/deploy_windows.py
 ```
 
-Windows 脚本使用自己的版本号和构建目录。它运行 `package.ps1` 的测试与打包步骤，上传 Setup.exe 和便携 ZIP，校验公开下载的大小与 SHA-256，再提交 Windows 发行信息，并通过 SSH 调用官网发布机更新 Pages。指定版本用 `python clients/GlanceWin/deploy_windows.py 0.2.0`，重试用 `python clients/GlanceWin/deploy_windows.py --resume 0.2.0`。详见 [Windows 发布机配置](../../docs/release-windows.md#独立发布脚本)。
+Windows 脚本使用本机的 Wrangler 登录上传并核验 Setup.exe 和便携 ZIP，调用官网发布脚本更新下载按钮和 `/updates/windows.json`。Windows 只携带已在正式站发布的同一份 Mac 安装包。指定版本用 `python clients/GlanceWin/deploy_windows.py 0.2.0`，重试用 `python clients/GlanceWin/deploy_windows.py --resume 0.2.0`。详见 [Windows 发布机配置](../../docs/release-windows.md#独立发布脚本)。
 
 只更新网站内容时，脚本会从官网下载已有安装包并核对仓库记录的 SHA-256，也可用 `GLANCE_RELEASE_DIR` 指定现有安装包目录。网站从签名 appcast 读取 macOS 版本和日期，Windows 下载与更新清单来自 `src/windows-release.json`。
 

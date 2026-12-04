@@ -30,7 +30,7 @@ class Document(HTMLParser):
 class SiteTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.pages = {('/' + str(p.relative_to(build.OUT)).removesuffix('index.html')): Document(p)
+        cls.pages = {('/' + p.relative_to(build.OUT).as_posix().removesuffix('index.html')): Document(p)
                      for p in build.OUT.rglob('index.html')}
         cls.sitemap = [n.text for n in ET.parse(build.OUT/'sitemap.xml').findall('.//{*}loc')]
 

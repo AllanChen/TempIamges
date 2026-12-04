@@ -12,13 +12,11 @@ python clients/GlanceWin/deploy_windows.py
 
 如果 `Directory.Build.props` 已准备了更高版本，默认使用该版本；否则递增已发布 Windows 版本的补丁号。可以传入版本，例如 `0.2.0`。中断后运行 `python clients/GlanceWin/deploy_windows.py --resume 0.2.0`，复用已打包的文件。输出的发行提交仅包含 Windows 项目版本和 `website/static/src/windows-release.json`。
 
-发布机需要 Python 3.9+、.NET 10 SDK 和项目打包所需的 .NET Framework 4.8 工具、Git、Windows PowerShell、OpenSSH 和支持 `s3api put-object --if-none-match` 的 AWS CLI v2。为 AWS CLI 配置能写入 `glance-downloads` 桶的 R2 S3 凭据，并设置以下环境变量：
+发布机需要 Python 3.12+、.NET 10 SDK、.NET Framework 4.8 打包工具、Git for Windows（含 Bash）、Windows PowerShell、curl 和 Node.js 22+。首次配置时，运行 `npm install -g wrangler@4` 和 `wrangler login`，授权访问 Glance 的 R2 桶和 Pages 项目。Git 需要能推送发行标签和 `main`。脚本已内置 Glance 的 Cloudflare 账户 ID。
 
-- `CLOUDFLARE_ACCOUNT_ID` 为该桶所属账户 ID。
-- `GLANCE_SITE_SSH_HOST` 为官网发布 Mac 的 SSH 别名。
-- `GLANCE_SITE_REPO` 为该 Mac 上 Glance 仓库的绝对路径。SSH 用户需要能从 origin 拉取 main，并能在非交互 SSH 会话中运行官网脚本，使用已配置的 Python、Node、Wrangler 和 Pages 凭据。
+脚本在 Windows 上测试、打包，以 `windows-v<版本>` Git 标签锁定本次发行的文件哈希，再上传 Setup.exe 和便携 ZIP，回读并校验。网站预检通过后推送清单，自动发布官网，核对下载按钮和自动更新源。标签出现后用同一份包重试；不同内容需要新的版本号。
 
-Windows 测试和打包在 Windows 上运行。脚本上传新版本文件时使用条件写入，并从公开域名下载两份文件校验。最后在官网发布 Mac 的临时工作区构建网站，使用线上已有的 macOS 安装包和签名更新源。两个客户端各自发布，官网构建与验收共用。
+清单已推送、官网尚待发布时，在同步的 `main` 上运行 `python clients/GlanceWin/deploy_windows.py --resume <版本>`。脚本直接校验两个线上文件，继续发布官网。Windows 发布只复用正式站已公证的同一份 Mac DMG，并核对已上线的公证说明、哈希、签名更新源及各安装包的 Sparkle 签名。新 Mac 安装包仍由 macOS 发布流程校验。
 
 ## 1. 历史发行包示例
 

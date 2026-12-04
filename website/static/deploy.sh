@@ -39,14 +39,14 @@ if [[ "$mode" == --publish ]]; then
     mkdir "$lock" || { echo "Another Pages release is active. After a forced stop, check before removing $lock." >&2; exit 1; }
     publish_lock=$lock
 fi
-git clone --quiet --shared --no-checkout "$root" "$tmp/site"
+git clone --config core.autocrlf=false --quiet --shared --no-checkout "$root" "$tmp/site"
 git -C "$tmp/site" sparse-checkout set website/static
 git -C "$tmp/site" checkout --quiet --detach "$commit"
 cd "$tmp/site/website/static"
 
 # Restore ignored release binaries from the packaging machine or the live site.
 "$python" - "$artifacts" "$site" <<'PY'
-import hashlib, re, shutil, subprocess, sys
+import hashlib, os, re, shutil, subprocess, sys
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
@@ -54,6 +54,17 @@ from xml.etree import ElementTree as ET
 artifacts = Path(sys.argv[1])
 feed = ET.parse("src/updates/appcast.xml")
 versions = {i.findtext("{*}shortVersionString") for i in feed.findall("./channel/item")}
+windows_release = os.environ.get("GLANCE_RELEASE_PLATFORM") == "windows"
+if windows_release:
+    import plistlib
+    plist = subprocess.check_output(["git", "show", "HEAD:clients/macos/Glance/Info.plist"])
+    public_key = plistlib.loads(plist)["SUPublicEDKey"]
+    verify = """
+const { createPublicKey, verify } = require('node:crypto');
+const [rawKey, signature, file] = process.argv.slice(1);
+const key = createPublicKey({format:'jwk', key:{kty:'OKP', crv:'Ed25519', x:Buffer.from(rawKey,'base64').toString('base64url')}});
+if (!verify(null, require('node:fs').readFileSync(file), key, Buffer.from(signature, 'base64'))) process.exit(1);
+"""
 for enc in feed.iter("enclosure"):
     url = urlsplit(enc.attrib["url"])
     if (url.scheme != "https" or url.netloc != "glancepreview.com" or url.query or url.fragment
@@ -61,13 +72,16 @@ for enc in feed.iter("enclosure"):
         sys.exit(f"Invalid release URL: {url.geturl()}")
     target = Path("src") / url.path.lstrip("/")
     source = artifacts / target.name
-    if source.is_file():
+    if source.is_file() and not windows_release:
         shutil.copyfile(source, target)
     else:
         subprocess.run(["curl", "-fsSL", "--retry", "2", "--max-time", "180",
                         sys.argv[2] + url.path, "-o", target], check=True)
     if target.stat().st_size != int(enc.attrib["length"]):
         sys.exit(f"Update enclosure length mismatch: {target.name}")
+    if windows_release:
+        signature = enc.attrib["{http://www.andymatuschak.org/xml-namespaces/sparkle}edSignature"]
+        subprocess.run([os.environ.get("NODE", "node"), "-e", verify, public_key, signature, target], check=True)
     if target.suffix == ".dmg" and target.name in {f"Glance-{v}.dmg" for v in versions}:
         expected = Path(str(target) + ".sha256").read_text().split()[0]
         if hashlib.sha256(target.read_bytes()).hexdigest() != expected:
