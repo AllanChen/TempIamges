@@ -252,7 +252,7 @@ def header(active: str, lang: str, options: list[tuple[str, str]]) -> str:
     {toggles}
     <button class="theme-toggle" type="button" aria-label="{ {'zh':'切换浅色','en':'Switch to light','ja':'ライトに切り替え','de':'Helles Design'}[lang] }" aria-pressed="false"><svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"></path></svg><svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14a9 9 0 0 1-10.5-10.5A9 9 0 1 0 20.5 14Z"></path></svg></button>
     <details class="mobile-nav"><summary aria-label="{ {'zh':'菜单','en':'Menu','ja':'メニュー','de':'Menü'}[lang] }">☰</summary><div>{links.replace('class="hide-sm"', '')}</div></details>
-    <a class="btn btn-primary" href="/#download">{bi("下载", "Download", ja="入手")}</a>
+    <a class="btn btn-primary" href="/install/">{bi("下载", "Download", ja="入手")}</a>
   </nav>
 </div></header>"""
 
