@@ -1,14 +1,14 @@
 {
-  "version": "0.1.2",
+  "version": "0.1.3",
   "minimumOs": "Windows 10 2004+ · x64",
   "setup": {
-    "url": "https://downloads.glancepreview.com/windows/Glance-0.1.2-win-x64-Setup.exe",
-    "bytes": 97509888,
-    "sha256": "1c25027b1409a7c595cc8902cf1a8b72f2e167b349071434c0244ec613f36fb2"
+    "url": "https://downloads.glancepreview.com/windows/Glance-0.1.3-win-x64-Setup.exe",
+    "bytes": 97618432,
+    "sha256": "2466716599578069fde62a5061b99ef06c7e129facae2691aeedd07f06c094c3"
   },
   "zip": {
-    "url": "https://downloads.glancepreview.com/windows/Glance-0.1.2-win-x64.zip",
-    "bytes": 94695447,
-    "sha256": "5f7001b1687f3ebc25775b95c7aad6f776e4408776087ee5dc45d572516ad269"
+    "url": "https://downloads.glancepreview.com/windows/Glance-0.1.3-win-x64.zip",
+    "bytes": 94804090,
+    "sha256": "2b6e833c4d3cc0375bb16fdcac6f9ed479c4e683ef48f2c2c82ae50612f48f62"
   }
 }
