@@ -5,6 +5,7 @@ using Glance.Core.Detection;
 using Glance.Core.History;
 using Glance.Core.Logging;
 using Glance.Core.Peek;
+using Glance.Core.Search;
 using Glance.Core.Settings;
 using Glance.Platform;
 
@@ -34,8 +35,18 @@ internal sealed class PeekController
     private string? _activeSelection;
     private string? _sourceApp;
 
+    private readonly RecentDirectories _recent;
+    private readonly string _home;
+    /// <summary>The window the selection was made in: its folders are where a selected name is looked up first.</summary>
+    private IntPtr _sourceWindow;
+    /// <summary>Items already on screen for the active request (results arrive in steps, see <see cref="ProceedAsync"/>).</summary>
+    private int _shownCount;
+
+    /// <summary>How long reading the source app's folders may hold up a Peek.</summary>
+    private static readonly TimeSpan SourceFoldersTimeout = TimeSpan.FromMilliseconds(250);
+
     public PeekController(SettingsStore settings, HotkeyService hotkeys, SelectionReader reader,
-        PeekPipeline pipeline, HistoryStore history, ItemRouter router)
+        PeekPipeline pipeline, HistoryStore history, ItemRouter router, RecentDirectories recent, string home)
     {
         _router = router;
         _settings = settings;
@@ -43,18 +54,22 @@ internal sealed class PeekController
         _reader = reader;
         _pipeline = pipeline;
         _history = history;
+        _recent = recent;
+        _home = home;
 
         _window.OpenRequested += info =>
         {
             // The other images of this Peek fill the Image Inspect filmstrip.
             var context = _window.Items.ToList();
             ClosePeek();
+            RememberFolder(info);
             _router.Open(info, context);
         };
         _window.RevealRequested += info =>
         {
             // Close Peek first so Explorer comes forward over it, not behind it (macOS 9769fab).
             ClosePeek();
+            RememberFolder(info);
             _router.Reveal(info);
         };
         _window.CloseRequested += ClosePeek;
@@ -66,7 +81,16 @@ internal sealed class PeekController
     public void ShowNotice(string message, bool isError = true) => _toast.ShowMessage(message, isError);
 
     /// <summary>Runs Peek on given text, skipping selection reading (debug / tests / "Peek clipboard").</summary>
-    public Task PeekTextAsync(string text) => ActivateAsync(text);
+    public Task PeekTextAsync(string text) => ActivateAsync(text, fromForegroundApp: false);
+
+    /// <summary>
+    /// The file the user chose to open tells where they are working: names selected next are
+    /// looked up there first, and same-named files elsewhere rank behind it.
+    /// </summary>
+    private void RememberFolder(MediaInfo info)
+    {
+        if (info.IsLocal && info.Kind != MediaKind.Folder) _recent.RecordFile(info.Location);
+    }
 
     public void ClosePeek()
     {
@@ -122,20 +146,23 @@ internal sealed class PeekController
                 ClosePeek();
                 return;
             }
-            await ActivateAsync(text);
+            await ActivateAsync(text, fromForegroundApp: true);
             return;
         }
 
-        await ActivateAsync(null);
+        await ActivateAsync(null, fromForegroundApp: true);
     }
 
-    private async Task ActivateAsync(string? injectedText)
+    /// <param name="fromForegroundApp">The text is (or will be) the selection in the foreground window.</param>
+    private async Task ActivateAsync(string? injectedText, bool fromForegroundApp)
     {
         Invalidate();
         var id = _requestId;
         var ct = _cts!.Token;
         _isLoading = true;
         _sourceApp = PlatformEnvironment.ForegroundAppName();
+        // Peek never takes focus, so this is still the app the selection is in.
+        _sourceWindow = fromForegroundApp ? SourceDirectories.ForegroundWindow() : IntPtr.Zero;
         Log.Info("Peek: activated" + (injectedText is null ? "" : " (injected text)"));
 
         try
@@ -194,8 +221,13 @@ internal sealed class PeekController
     private async Task ProceedAsync(string text, ulong id, CancellationToken ct)
     {
         _activeSelection = PeekPipeline.NormalizeSelection(text);
+        _shownCount = 0;
+        // Where the selection came from: the terminal's current folder, the folders of the
+        // programs running in that window. Read off-thread, bounded, and empty when unknown.
+        var context = await SourceDirectories.ReadAsync(_sourceWindow, text, _home, SourceFoldersTimeout);
+        if (id != _requestId) return;
         // Detection checks the file system (network paths can be slow): keep it off the UI thread.
-        var detection = await Task.Run(() => _pipeline.Detect(text), ct);
+        var detection = await Task.Run(() => _pipeline.Detect(text, context), ct);
         if (id != _requestId) return;
 
         if (detection.IsEmpty)
@@ -206,6 +238,7 @@ internal sealed class PeekController
         }
 
         IReadOnlyList<PeekItem> items;
+        var loading = new List<Task>();
         if (!detection.NeedsSearch)
         {
             items = detection.Resolved.Select(p => new PeekItem(p, detection.HintFor(p))).ToList();
@@ -214,7 +247,14 @@ internal sealed class PeekController
         {
             ShowWindow();
             _window.ShowLoading(detection.UnresolvedTokens[0]);
-            items = await _pipeline.ResolveAsync(detection, ct);
+            // Several names were selected: the ones found first are shown while the rest are
+            // still being searched. Later results are only ever added after them.
+            void OnProgress(IReadOnlyList<PeekItem> partial) => _window.Dispatcher.BeginInvoke(() =>
+            {
+                if (id != _requestId) return;
+                loading.Add(ShowMoreAsync(ToInfos(partial), id, ct));
+            });
+            items = await _pipeline.ResolveAsync(detection, ct, context, OnProgress);
             if (id != _requestId) return;
             if (items.Count == 0)
             {
@@ -225,10 +265,7 @@ internal sealed class PeekController
         }
 
         _history.Record(items.Select(i => i.Path));
-        var infos = items
-            .Select(i => MediaInfo.From(i.Path) is { } info ? info with { DisambiguationHint = i.Hint, SourceAppName = _sourceApp } : null)
-            .OfType<MediaInfo>()
-            .ToList();
+        var infos = ToInfos(items);
         if (infos.Count == 0)
         {
             ClosePeek();
@@ -240,24 +277,50 @@ internal sealed class PeekController
         if (infos.Count == 1 && infos[0].OpensInViewer)
         {
             ClosePeek();
+            RememberFolder(infos[0]);
             _router.Open(infos[0]);
             return;
         }
 
-        ShowWindow();
-        _window.ShowItems(infos);
-        await LoadAllAsync(infos, id, ct);
+        // One file was found and is being looked at: that is where the user is working.
+        if (infos.Count == 1) RememberFolder(infos[0]);
+        loading.Add(ShowMoreAsync(infos, id, ct));
+        await Task.WhenAll(loading);
         if (id == _requestId) _isLoading = false;
     }
 
-    private async Task LoadAllAsync(IReadOnlyList<MediaInfo> infos, ulong id, CancellationToken ct)
+    private List<MediaInfo> ToInfos(IReadOnlyList<PeekItem> items) =>
+        items
+            .Select(i => MediaInfo.From(i.Path) is { } info ? info with { DisambiguationHint = i.Hint, SourceAppName = _sourceApp } : null)
+            .OfType<MediaInfo>()
+            .ToList();
+
+    /// <summary>
+    /// Shows <paramref name="infos"/>, whose first <see cref="_shownCount"/> entries are already on
+    /// screen, and loads the previews of the new ones. Call on the UI thread.
+    /// </summary>
+    private async Task ShowMoreAsync(IReadOnlyList<MediaInfo> infos, ulong id, CancellationToken ct)
     {
-        var tasks = infos.Select(async (info, index) =>
+        var first = _shownCount;
+        if (infos.Count <= first) return;
+        ShowWindow();
+        if (first == 0) _window.ShowItems(infos);
+        else _window.AppendItems(infos);
+        _shownCount = infos.Count;
+
+        var tasks = infos.Skip(first).Select(async (info, offset) =>
         {
             var media = await _loader.LoadAsync(info, maxPixelSide: 1200, ct);
-            if (id == _requestId) _window.UpdateItem(index, media);
+            if (id == _requestId) _window.UpdateItem(first + offset, media);
         });
-        await Task.WhenAll(tasks);
+        try
+        {
+            await Task.WhenAll(tasks);
+        }
+        catch (OperationCanceledException)
+        {
+            // Superseded or closed.
+        }
     }
 
     private void ShowWindow()

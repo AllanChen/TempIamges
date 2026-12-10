@@ -285,6 +285,25 @@ clients/GlanceWin/
     `glance-dev://` — so it leaves `glance://` to the installed app, offers email-code sign-in
     only, and its payment window checks the order itself. `run.py` stops only this checkout's copy.
 
+## Search optimisations (2026-12-10)
+
+Items 1–6 of `docs/architecture/SEARCH_OPTIMIZATION.md` (measurements and limits are recorded there).
+Nothing here needs setting up by the user.
+
+- Lookup order: source folders → cache → name catalogs → recently used folders → quick walk →
+  Windows Search + deep walk. The first four don't walk the disk.
+- `Platform/SourceDirectories` + `Core/Search/TerminalText`: the folders a selection came from —
+  the terminal's prompt / listing header above the selection (UI Automation) and the working
+  directories of the processes in the foreground window. The macOS `contextDirectories` role.
+- `Platform/EverythingSearch`: asks a running Everything over its window-message protocol (no SDK DLL).
+- `Core/Search/FileNameIndex`: Glance's own name index, built only when Everything isn't running;
+  saved as `%LOCALAPPDATA%\Glance\name-index.bin`, kept current by change notifications.
+- `Core/Search/RecentDirectories`: folders of the files the user opened
+  (`%LOCALAPPDATA%\Glance\recent-directories.json`); tried first and ranked first.
+- `FileNameResolver.WalkAsync` returns 200 ms after an exact match; `PeekPipeline.ResolveAsync`
+  reports names as they are found and `PeekWindow.AppendItems` adds them after what is shown.
+- Not done: item 7 (pointing users at Windows Search indexing options).
+
 ## Open items
 
 - Light palette in `Tokens.xaml` is derived from the dark Figma tokens — needs user approval. macOS now ships an

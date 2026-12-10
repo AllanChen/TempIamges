@@ -66,7 +66,10 @@ public sealed class FileNameResolver
         @"\.git\", @"\node_modules\", @"\System Volume Information\",
     ];
 
-    private static readonly HashSet<string> SkippedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>Folder names no search looks inside (build output, package caches, system folders).</summary>
+    public static IReadOnlyCollection<string> SkippedFolderNames => SkippedDirectoryNames;
+
+    internal static readonly HashSet<string> SkippedDirectoryNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ".git", ".svn", ".hg", "node_modules", "DerivedData", "build", "dist", ".build", ".dart_tool",
         ".next", ".nuxt", ".cache", "Pods", "bin", "obj", ".vs", ".idea", "packages",
@@ -81,7 +84,7 @@ public sealed class FileNameResolver
     private static readonly string[] ProjectDirectoryNames =
         ["Projects", "Workspace", "Code", "Dev", "work", "src", "repos", @"source\repos"];
 
-    private static readonly EnumerationOptions Enumeration = new()
+    internal static readonly EnumerationOptions Enumeration = new()
     {
         IgnoreInaccessible = true,
         RecurseSubdirectories = false,
@@ -94,12 +97,22 @@ public sealed class FileNameResolver
     private readonly ResolverEnvironment _env;
     private readonly FilenameCache _cache;
     private readonly IIndexSearch? _index;
+    private readonly IReadOnlyList<INameCatalog> _catalogs;
+    private readonly RecentDirectories? _recent;
 
-    public FileNameResolver(ResolverEnvironment env, FilenameCache cache, IIndexSearch? index)
+    /// <summary>Once a walk finds a file with the exact name, how long the other searches may still add to it.</summary>
+    private static readonly TimeSpan ExactMatchGrace = TimeSpan.FromMilliseconds(200);
+
+    /// <param name="catalogs">Name catalogs asked before anything is walked, in order (Everything, Glance's own index).</param>
+    /// <param name="recent">Folders of recently opened files: tried first, and ranked first among same-named files.</param>
+    public FileNameResolver(ResolverEnvironment env, FilenameCache cache, IIndexSearch? index,
+        IReadOnlyList<INameCatalog>? catalogs = null, RecentDirectories? recent = null)
     {
         _env = env;
         _cache = cache;
         _index = index;
+        _catalogs = catalogs ?? [];
+        _recent = recent;
     }
 
     /// <summary>
@@ -119,17 +132,31 @@ public sealed class FileNameResolver
 
     /// <summary>
     /// Resolves a selected name through its <see cref="SearchTerms"/>: the first term with any
-    /// match wins, and the term that matched is returned with its matches. The terms are
-    /// searched at the same time, so a fallback costs no extra wait.
+    /// match wins, and the term that matched is returned with its matches.
+    /// What can be answered without walking is asked for every term first — the source folders,
+    /// the name catalogs, the recently used folders — so "please open notes.md" is answered by
+    /// its last word at once instead of after the whole phrase has been searched for in vain.
+    /// Only when no term is known that way are the terms walked, all at the same time.
     /// </summary>
     public async Task<(string Term, IReadOnlyList<FileMatch> Matches)> ResolveSelectionAsync(string token,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, IReadOnlyList<string>? contextDirectories = null)
     {
         var terms = SearchTerms(token);
-        var searches = terms.Select(term => ResolveAsync(term, cancellationToken: cancellationToken)).ToList();
+        var requests = terms.Select(term => Prepare(term, 24, contextDirectories)).ToList();
+        var known = await Task.WhenAll(requests.Select(r => KnownMatchesAsync(r, cancellationToken)));
         for (var i = 0; i < terms.Count; i++)
         {
-            var matches = await searches[i];
+            if (known[i].Final is null && known[i].Recent.Count == 0) continue;
+            if (i > 0) Log.Info($"FileNameResolver: '{Log.Redact(token)}' matched by fallback term {i + 1} of {terms.Count}");
+            return (terms[i], known[i].Final ?? await WalkAsync(requests[i]!, known[i].Recent, null, cancellationToken));
+        }
+
+        var walks = requests.Select(r => r is null
+            ? Task.FromResult<IReadOnlyList<FileMatch>>([])
+            : WalkAsync(r, [], null, cancellationToken)).ToList();
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var matches = await walks[i];
             if (matches.Count == 0 && i + 1 < terms.Count) continue;
             if (i > 0) Log.Info($"FileNameResolver: '{Log.Redact(token)}' matched by fallback term {i + 1} of {terms.Count}");
             return (terms[i], matches);
@@ -137,40 +164,124 @@ public sealed class FileNameResolver
         return (token, []);
     }
 
+    /// <summary>
+    /// Resolves one name or relative path. In order, stopping at the first step that finds it:
+    /// the source app's folders (<paramref name="contextDirectories"/>), the cache, the name
+    /// catalogs, the folders of recently opened files, a quick walk, then the search index and a
+    /// deep walk in parallel. Once the exact name is found the rest get
+    /// <see cref="ExactMatchGrace"/> to add other files with that name, instead of the full timeout.
+    /// </summary>
     public async Task<IReadOnlyList<FileMatch>> ResolveAsync(string token, int limit = 24,
-        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? contextDirectories = null)
+    {
+        if (Prepare(token, limit, contextDirectories) is not { } request) return [];
+        var known = await KnownMatchesAsync(request, cancellationToken);
+        return known.Final ?? await WalkAsync(request, known.Recent, timeout, cancellationToken);
+    }
+
+    /// <summary>One name or relative path, ready to be searched for.</summary>
+    /// <param name="Token">The name as selected (for the log, redacted).</param>
+    /// <param name="Normalized">Trimmed, with back slashes.</param>
+    /// <param name="Suffix">"\folder\name" for a relative path: a match must end with it.</param>
+    /// <param name="Cacheable">Has a folder part, so one location can be remembered for it.</param>
+    /// <param name="SourceFolders">Where the selection came from: the name is tried there directly.</param>
+    /// <param name="RankingFolders">The source folders that say something about which project is meant.</param>
+    private sealed record Request(string Token, string Normalized, string Basename, string? Suffix, bool Cacheable,
+        IReadOnlyList<string> SourceFolders, IReadOnlyList<string> RankingFolders, int Limit);
+
+    private Request? Prepare(string token, int limit, IReadOnlyList<string>? contextDirectories)
     {
         var normalized = NormalizeToken(token);
-        if (normalized.Length == 0) return [];
+        if (normalized.Length == 0) return null;
+        var basename = Path.GetFileName(normalized);
+        if (basename.Length == 0) return null;
 
+        var source = contextDirectories ?? [];
+        // Among same-named files, those under the source app's folders come first. The user
+        // profile and drive roots hold nearly everything, so they don't count for ranking.
+        var ranking = source
+            .Where(d => !string.IsNullOrEmpty(d) && Path.GetPathRoot(d) != d && !SamePath(d, _env.Home))
+            .ToList();
         // A bare name ("README.md") can name a file in many projects: caching one of them would
         // keep showing that file after the user selects the same name elsewhere (macOS 9769fab).
         // Only tokens with a folder part are specific enough to cache.
-        var cacheable = normalized.Contains('\\');
-        if (cacheable && _cache.Lookup(normalized) is { } cached)
+        var hasFolder = normalized.Contains('\\');
+        return new Request(token, normalized, basename, hasFolder ? "\\" + normalized : null, hasFolder, source, ranking, limit);
+    }
+
+    /// <summary>
+    /// What is known without walking. <c>Final</c> is the answer when the source folders, the
+    /// cache or a catalog have the name; otherwise <c>Recent</c> holds the hits in recently used
+    /// folders (possibly none), which the walk then completes.
+    /// </summary>
+    private async Task<(IReadOnlyList<FileMatch>? Final, IReadOnlyList<FileMatch> Recent)> KnownMatchesAsync(
+        Request? request, CancellationToken cancellationToken)
+    {
+        if (request is null) return ([], []);
+
+        // The file in the folder the selection came from is the one meant (macOS ec38f5c).
+        if (request.SourceFolders.Count > 0)
         {
-            Log.Info($"FileNameResolver: cache hit for '{Log.Redact(token)}'");
-            return [new FileMatch(cached, null, IsUnder(cached, _env.Home))];
+            var nearby = await Task.Run(() => DirectMatches(request.SourceFolders, request.Normalized, request.Limit), cancellationToken);
+            if (nearby.Count > 0)
+            {
+                Log.Info($"FileNameResolver: '{Log.Redact(request.Token)}' found in the source folder");
+                return (Sort(nearby, request.Limit, request.RankingFolders), []);
+            }
         }
 
-        var basename = Path.GetFileName(normalized);
-        if (basename.Length == 0) return [];
-        var suffix = normalized.Contains('\\') ? "\\" + normalized : null;
+        if (request.Cacheable && _cache.Lookup(request.Normalized) is { } cached)
+        {
+            Log.Info($"FileNameResolver: cache hit for '{Log.Redact(request.Token)}'");
+            return ([new FileMatch(cached, null, IsUnder(cached, _env.Home))], []);
+        }
+
+        // Where the user has been working is the likeliest place: a handful of direct checks.
+        IReadOnlyList<FileMatch> recent = _recent is null
+            ? []
+            : await Task.Run(() => DirectMatches(_recent.SearchFolders(_env.Home), request.Normalized, request.Limit), cancellationToken);
+
+        // Every file with this name, from a catalog: nothing to walk and nothing left to wait for.
+        // A very common name can have more files than the catalog returns, so the recent hits are added.
+        var known = await Task.Run(() => CatalogMatches(request.Basename, request.Suffix, request.Limit, request.RankingFolders, cancellationToken), cancellationToken);
+        if (known.Count == 0) return (null, recent);
+
+        var sorted = Sort(recent.Concat(known).DistinctBy(m => m.Path, StringComparer.OrdinalIgnoreCase), request.Limit, request.RankingFolders);
+        if (request.Cacheable) _cache.Store(request.Normalized, sorted[0].Path);
+        Log.Info($"FileNameResolver: catalog hit for '{Log.Redact(request.Token)}' -> {sorted.Count}");
+        return (sorted, []);
+    }
+
+    /// <summary>
+    /// The search that walks folders: a quick walk of the likely ones, then the search index and
+    /// a deep walk per drive in parallel. <paramref name="recent"/> — hits already found in
+    /// recently used folders — start the grace period at once, and the walks only add other
+    /// files with the same name.
+    /// </summary>
+    private async Task<IReadOnlyList<FileMatch>> WalkAsync(Request request, IReadOnlyList<FileMatch> recent,
+        TimeSpan? timeout, CancellationToken cancellationToken)
+    {
+        var (token, normalized, suffix, limit) = (request.Token, request.Normalized, request.Suffix, request.Limit);
         // Variants only for bare names: a relative path pins the exact location.
-        var query = new NameQuery(basename, allowVariants: suffix is null);
-
-        var quick = await Task.Run(() => QuickMatches(normalized, query, suffix, limit, cancellationToken), cancellationToken);
-        if (quick.ExactCount > 0)
-        {
-            var sortedQuick = Sort(quick.Snapshot().Exact, limit);
-            if (cacheable) _cache.Store(normalized, sortedQuick[0].Path);
-            Log.Info($"FileNameResolver: quick hit for '{Log.Redact(token)}' -> {sortedQuick.Count}");
-            return sortedQuick;
-        }
+        var query = new NameQuery(request.Basename, allowVariants: suffix is null);
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var found = new WalkResult();
-        found.Merge(quick);
+        foreach (var match in recent) found.Add(match, exact: true);
+
+        if (found.ExactCount == 0)
+        {
+            var quick = await Task.Run(() => QuickMatches(normalized, query, suffix, limit, cancellationToken), cancellationToken);
+            if (quick.ExactCount > 0)
+            {
+                var sortedQuick = Sort(quick.Snapshot().Exact, limit, request.RankingFolders);
+                if (request.Cacheable) _cache.Store(normalized, sortedQuick[0].Path);
+                Log.Info($"FileNameResolver: quick hit for '{Log.Redact(token)}' -> {sortedQuick.Count}");
+                return sortedQuick;
+            }
+            found.Merge(quick);
+        }
 
         var tasks = DeepRootGroups()
             .Select(group => Task.Run(() => found.Merge(DeepMatches(group, query, suffix, limit, cts.Token)), cts.Token))
@@ -183,25 +294,85 @@ public sealed class FileNameResolver
         var all = Task.WhenAll(tasks);
         // Searches abandoned at the timeout may still fault later; observe them so they don't surface as unobserved.
         _ = all.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
-        var finished = await Task.WhenAny(all, Task.Delay(timeout ?? TimeSpan.FromSeconds(1.5), cancellationToken));
+        var deadline = Task.Delay(timeout ?? TimeSpan.FromSeconds(1.5), cancellationToken);
+        var finished = await Task.WhenAny(all, deadline, found.FirstExact);
+        var state = finished == all ? "completed" : finished == deadline ? "timeout" : "found";
+        if (finished == found.FirstExact)
+        {
+            // The name exists: give the other searches a moment to add more files with it, no longer.
+            finished = await Task.WhenAny(all, deadline, Task.Delay(ExactMatchGrace, cancellationToken));
+        }
         cts.Cancel();
         if (finished == all && all.IsFaulted) Log.Warning($"FileNameResolver: search failed: {all.Exception?.GetBaseException().Message}");
         cancellationToken.ThrowIfCancellationRequested();
 
         var (exact, variants) = found.Snapshot();
-        var state = finished == all ? "completed" : "timeout";
         if (exact.Count > 0)
         {
-            var sorted = Sort(exact, limit);
+            var sorted = Sort(exact, limit, request.RankingFolders);
             Log.Info($"FileNameResolver: '{Log.Redact(token)}' -> {sorted.Count} [{state}]");
-            if (cacheable) _cache.Store(normalized, sorted[0].Path);
+            if (request.Cacheable) _cache.Store(normalized, sorted[0].Path);
             return sorted;
         }
 
         // Variants aren't cached: an exact file with this name, found later, must still win.
-        var similar = Sort(variants, limit);
+        var similar = Sort(variants, limit, request.RankingFolders);
         Log.Info($"FileNameResolver: '{Log.Redact(token)}' -> 0 exact, {similar.Count} variant(s) [{state}]");
         return similar;
+    }
+
+    /// <summary>The file at <paramref name="token"/> under each folder, where it exists.</summary>
+    private List<FileMatch> DirectMatches(IReadOnlyList<string> folders, string token, int limit)
+    {
+        var matches = new List<FileMatch>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (token.Contains("..")) return matches;
+        foreach (var folder in folders)
+        {
+            if (matches.Count >= limit) break;
+            if (string.IsNullOrEmpty(folder)) continue;
+            if (MakeMatch(Path.Combine(folder, token)) is { } match && seen.Add(match.Path)) matches.Add(match);
+        }
+        return matches;
+    }
+
+    /// <summary>
+    /// Exact-name hits from the first catalog that can answer and knows the name. Files in folders
+    /// the walk skips (node_modules, AppData, Program Files…) only count when nothing else matches.
+    /// </summary>
+    private List<FileMatch> CatalogMatches(string basename, string? suffix, int limit, IReadOnlyList<string> context, CancellationToken ct)
+    {
+        foreach (var catalog in _catalogs)
+        {
+            if (ct.IsCancellationRequested) break;
+            // Ask for more than needed: skipped folders and stale entries are filtered out below.
+            var paths = catalog.Find(basename, limit * 8, ct);
+            if (paths is null || paths.Count == 0) continue;
+
+            var searchable = new List<FileMatch>();
+            var elsewhere = new List<FileMatch>();
+            foreach (var path in paths)
+            {
+                if (!string.Equals(Path.GetFileName(path), basename, StringComparison.OrdinalIgnoreCase)) continue;
+                if (MakeMatch(path) is not { } match || !MatchesSuffix(match.Path, suffix)) continue;
+                // A file under the source app's folders is in scope wherever those are.
+                var inScope = IsInSearchScope(match.Path) || context.Any(folder => IsUnder(match.Path, TrimDir(folder)));
+                (inScope ? searchable : elsewhere).Add(match);
+            }
+            if (searchable.Count > 0) return searchable;
+            if (elsewhere.Count > 0) return elsewhere;
+        }
+        return [];
+    }
+
+    /// <summary>Under a search root, with no folder on the way that the walk would skip.</summary>
+    private bool IsInSearchScope(string path)
+    {
+        foreach (var root in Unique([_env.Home, .. _env.ExtraDeepRoots]))
+        {
+            if (IsUnder(path, root)) return FileNameIndex.IsSearchablePath(TrimDir(root), path);
+        }
+        return false;
     }
 
     /// <summary>
@@ -430,7 +601,9 @@ public sealed class FileNameResolver
             if (IsBlocked(full)) return null;
             var info = new FileInfo(full);
             if (!info.Exists) return null;
-            return new FileMatch(info.FullName, info.LastWriteTimeUtc, IsUnder(info.FullName, _env.Home));
+            // The name as it is on disk: a selection or a catalog may spell it in another case.
+            var actual = info.Directory?.EnumerateFiles(info.Name).FirstOrDefault() ?? info;
+            return new FileMatch(actual.FullName, actual.LastWriteTimeUtc, IsUnder(actual.FullName, _env.Home));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -438,12 +611,21 @@ public sealed class FileNameResolver
         }
     }
 
-    private List<FileMatch> Sort(IEnumerable<FileMatch> matches, int limit)
+    private List<FileMatch> Sort(IEnumerable<FileMatch> matches, int limit, IReadOnlyList<string>? context = null)
     {
         var preferred = PreferredRoots().ToList();
+        int ContextRank(string path)
+        {
+            for (var i = 0; i < (context?.Count ?? 0); i++)
+                if (IsUnder(path, context![i].TrimEnd('\\'))) return i;
+            return int.MaxValue;
+        }
         return matches
             .Select(m => m with { IsInUserHome = IsUnder(m.Path, _env.Home) })
-            .OrderByDescending(m => preferred.Any(p => IsUnder(m.Path, p)))
+            // Same-named files: under the source app's folders first, then in the project being worked on.
+            .OrderBy(m => ContextRank(m.Path))
+            .ThenBy(m => _recent?.Rank(m.Path) ?? int.MaxValue)
+            .ThenByDescending(m => preferred.Any(p => IsUnder(m.Path, p)))
             .ThenByDescending(m => m.IsInUserHome)
             .ThenByDescending(m => m.LastModified.HasValue)
             .ThenByDescending(m => m.LastModified ?? DateTime.MinValue)
@@ -455,10 +637,10 @@ public sealed class FileNameResolver
     private static bool MatchesSuffix(string path, string? suffix) =>
         suffix is null || path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase);
 
-    private static bool IsBlocked(string path) =>
+    internal static bool IsBlocked(string path) =>
         BlocklistSubstrings.Any(b => path.Contains(b, StringComparison.OrdinalIgnoreCase));
 
-    internal static bool IsUnder(string path, string root)
+    public static bool IsUnder(string path, string root)
     {
         if (string.IsNullOrEmpty(root)) return false;
         var r = root.TrimEnd('\\');
@@ -520,6 +702,10 @@ public sealed class FileNameResolver
         private readonly object _lock = new();
         private readonly Dictionary<string, FileMatch> _exact = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, FileMatch> _variants = new(StringComparer.OrdinalIgnoreCase);
+        private readonly TaskCompletionSource _firstExact = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Completes when the first exact match is added.</summary>
+        public Task FirstExact => _firstExact.Task;
 
         public int ExactCount
         {
@@ -534,6 +720,7 @@ public sealed class FileNameResolver
                 {
                     _variants.Remove(match.Path);
                     _exact.TryAdd(match.Path, match);
+                    _firstExact.TrySetResult();
                 }
                 else if (_variants.Count < MaxVariants && !_exact.ContainsKey(match.Path))
                 {

@@ -104,6 +104,22 @@ internal sealed class PeekWindow : FloatingWindow
         else BuildSplit(0);
     }
 
+    /// <summary>
+    /// More results for the same Peek: <paramref name="infos"/> starts with the items already shown
+    /// (same order) and adds new ones after them. Previews that are loaded stay loaded.
+    /// </summary>
+    public void AppendItems(IReadOnlyList<MediaInfo> infos)
+    {
+        if (infos.Count <= _infos.Count) return;
+        // Keep what loading has learned about the shown items (dimensions, size).
+        var merged = _infos.Concat(infos.Skip(_infos.Count)).ToList();
+        _infos = merged;
+        _updaters = Enumerable.Range(0, _infos.Count).Select(_ => new List<Action<LoadedMedia>>()).ToArray();
+        if (_infos.All(i => i.Kind == MediaKind.Image)) BuildGrid();
+        else BuildSplit(Math.Clamp(_selected, 0, _infos.Count - 1));
+        ReplayLoaded();
+    }
+
     public void UpdateItem(int index, LoadedMedia media)
     {
         if (index < 0 || index >= _infos.Count) return;

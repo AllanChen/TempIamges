@@ -91,6 +91,8 @@ Clicking a video opens **Video Inspect** with the other videos of that Peek:
 | `%APPDATA%\Glance\widget-tasks.json` | Widget task history and pending refunds |
 | `Downloads\Glance\` | Widget results |
 | `%LOCALAPPDATA%\Glance\` | Rebuildable caches (incl. `WebView2\` and `WebView2Video\` browser profiles) |
+| `%LOCALAPPDATA%\Glance\name-index.bin` | File-name index (only built when Everything isn't running) |
+| `%LOCALAPPDATA%\Glance\recent-directories.json` | Folders of recently opened files, searched first |
 | `%TEMP%\Glance\Images\` | Pasted / Base64 images opened in Image Inspect |
 
 A Debug build (Glance Dev) uses `%APPDATA%\Glance Dev\` and `%LOCALAPPDATA%\Glance Dev\` instead.

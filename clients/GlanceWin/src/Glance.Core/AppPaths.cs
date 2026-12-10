@@ -27,6 +27,12 @@ public sealed class AppPaths
     public string LogFile => Path.Combine(DataDirectory, "app.log");
     public string FilenameCacheFile => Path.Combine(CacheDirectory, "filename-cache.json");
 
+    /// <summary>Folders of recently opened files (search starts there).</summary>
+    public string RecentDirectoriesFile => Path.Combine(CacheDirectory, "recent-directories.json");
+
+    /// <summary>Glance's own file-name index, rebuilt in the background at every launch.</summary>
+    public string NameIndexFile => Path.Combine(CacheDirectory, "name-index.bin");
+
     /// <summary>DPAPI-encrypted account session and device id.</summary>
     public string SecureDirectory => Path.Combine(DataDirectory, "secure");
 

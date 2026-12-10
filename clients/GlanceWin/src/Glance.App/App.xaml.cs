@@ -30,6 +30,7 @@ public partial class App : Application
     private TrayIconHost? _tray;
     private HotkeyService? _hotkeys;
     private RecentCopiedFiles? _copiedFiles;
+    private FileNameIndex? _nameIndex;
     private PeekController? _peek;
     private ItemRouter? _router;
     private AccountServices? _account;
@@ -67,7 +68,17 @@ public partial class App : Application
 
         _hotkeys = new HotkeyService();
         var environment = PlatformEnvironment.CreateResolverEnvironment();
-        var resolver = new FileNameResolver(environment, new FilenameCache(paths.FilenameCacheFile), new WindowsSearchIndex());
+        // Name lookups that need no walking: Everything when the user runs it (it already indexes
+        // every drive), otherwise Glance's own index, built in the background. Nothing to set up.
+        var searchRoots = new[] { environment.Home }.Concat(environment.ExtraDeepRoots).ToList();
+        _nameIndex = new FileNameIndex(searchRoots, paths.NameIndexFile);
+        var nameIndex = _nameIndex;
+        var everything = new EverythingSearch(FileNameResolver.SkippedFolderNames, searchRoots);
+        everything.Unavailable += () => nameIndex.Start(TimeSpan.Zero);
+        if (!EverythingSearch.IsRunning) nameIndex.Start(TimeSpan.FromSeconds(8));
+        var recentDirectories = new RecentDirectories(paths.RecentDirectoriesFile);
+        var resolver = new FileNameResolver(environment, new FilenameCache(paths.FilenameCacheFile), new WindowsSearchIndex(),
+            [everything, nameIndex], recentDirectories);
         _copiedFiles = new RecentCopiedFiles();
         var copiedFiles = _copiedFiles;
         var pipeline = new PeekPipeline(new PathDetector(), resolver, environment.Home, copiedFiles.Snapshot);
@@ -80,7 +91,7 @@ public partial class App : Application
         _router.Widgets = _widgets;
         _history = new HistoryStore(paths.HistoryFile);
         _peek = new PeekController(_settings, _hotkeys, new SelectionReader(_hotkeys.Handle), pipeline,
-            _history, _router);
+            _history, _router, recentDirectories, environment.Home);
 
         try
         {
@@ -136,6 +147,7 @@ public partial class App : Application
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
         _hotkeys?.Dispose();
         _copiedFiles?.Dispose();
+        _nameIndex?.Dispose();
         _shell?.Shutdown();
         _widgets?.Shutdown();
         _router?.Shutdown();

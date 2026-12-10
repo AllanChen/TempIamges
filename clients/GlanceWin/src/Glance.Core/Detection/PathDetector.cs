@@ -111,7 +111,12 @@ public sealed class PathDetector
 
     public DetectedPath? Detect(string text) => DetectAll(text).FirstOrDefault();
 
-    public IReadOnlyList<DetectedPath> DetectAll(string text)
+    /// <param name="contextDirectories">
+    /// Folders the selection came from (macOS <c>contextDirectories</c>): a selected bare name of
+    /// unknown format is recognized when a file with that name is in one of them. Names of known
+    /// formats are resolved there by <c>FileNameResolver</c>.
+    /// </param>
+    public IReadOnlyList<DetectedPath> DetectAll(string text, IReadOnlyList<string>? contextDirectories = null)
     {
         var trimmed = text.Trim();
         if (trimmed.Length == 0) return [];
@@ -119,7 +124,7 @@ public sealed class PathDetector
 
         try
         {
-            if (ExactExistingFile(trimmed) is { } exact) return [exact];
+            if (ExactExistingFile(trimmed, contextDirectories ?? []) is { } exact) return [exact];
             var results = CollectAll(trimmed);
             if (results.Count == 0)
             {
@@ -141,11 +146,25 @@ public sealed class PathDetector
     /// A selection that is exactly the path of an existing file is recognized even when its
     /// format is unknown (macOS ec38f5c). Guesses from longer text stay on the stricter path.
     /// </summary>
-    private DetectedPath? ExactExistingFile(string trimmed)
+    private DetectedPath? ExactExistingFile(string trimmed, IReadOnlyList<string> contextDirectories)
     {
         var candidate = trimmed.Trim('"');
-        if (candidate.Any(char.IsControl) || candidate.Length == 0 || !IsRooted(candidate)
+        if (candidate.Any(char.IsControl) || candidate.Length == 0
             || FileKinds.AllLocal.Contains(FileKinds.ExtensionOf(candidate))) return null;
+
+        if (!IsRooted(candidate))
+        {
+            // A bare name ("Makefile", "notes.xyz") counts only where the selection came from.
+            if (candidate.IndexOfAny(['\\', '/', ':', '*', '?', '<', '>', '|']) >= 0 || candidate.Contains("..")) return null;
+            foreach (var directory in contextDirectories)
+            {
+                var nearby = Path.Combine(directory, candidate);
+                if (!_fs.FileExists(nearby)) continue;
+                Log.Info($"PathDetector: exact file '{Log.Redact(nearby)}' in the source folder");
+                return new DetectedPath(DetectedKind.LocalOther, nearby);
+            }
+            return null;
+        }
 
         string? local;
         if (candidate.StartsWith("file:", StringComparison.OrdinalIgnoreCase))

@@ -42,16 +42,18 @@ public sealed class PeekPipeline
     }
 
     /// <summary>Runs off the UI thread (file checks, sibling listing, index query).</summary>
-    public PeekDetection Detect(string text)
+    /// <param name="contextDirectories">Folders the selection came from (the terminal's current folder), likeliest first.</param>
+    public PeekDetection Detect(string text, IReadOnlyList<string>? contextDirectories = null)
     {
-        var hits = _detector.DetectAll(text);
+        var context = contextDirectories ?? [];
+        var hits = _detector.DetectAll(text, context);
         Dictionary<string, string>? hints = null;
 
         // A name with no concrete hit may be a file the user just copied in Explorer (macOS d9cb5b4).
         if (!hits.Any(h => h.IsResolved) && _copiedFiles is not null && CopiedFilenameSearch.Query(text) is { } query)
         {
             var copied = _copiedFiles();
-            var matched = CopiedFilenameSearch.Candidates(query, copied, [], AcceptsFile);
+            var matched = CopiedFilenameSearch.Candidates(query, copied, context, AcceptsFile);
             if (matched.Count > 0)
             {
                 if (!CopiedFilenameSearch.IsClear(matched, query))
@@ -82,36 +84,64 @@ public sealed class PeekPipeline
     /// <summary>
     /// Searches every token in parallel and merges results round-robin (one match per token
     /// per pass) after the already-resolved hits, capped at <see cref="MaxItems"/>.
+    /// Names that are found sooner are reported through <paramref name="onProgress"/> while the
+    /// others are still being searched: the list only ever grows at its end, so what is already
+    /// on screen never moves. Each name first gets an equal share of the cap; what is left is
+    /// filled once every search has finished.
     /// </summary>
-    public async Task<IReadOnlyList<PeekItem>> ResolveAsync(PeekDetection detection, CancellationToken cancellationToken)
+    /// <param name="onProgress">Called (on any thread) with the items so far, before the last search finishes.</param>
+    public async Task<IReadOnlyList<PeekItem>> ResolveAsync(PeekDetection detection, CancellationToken cancellationToken,
+        IReadOnlyList<string>? contextDirectories = null, Action<IReadOnlyList<PeekItem>>? onProgress = null)
     {
         var items = detection.Resolved.Select(p => new PeekItem(p, detection.HintFor(p))).ToList();
         if (!detection.NeedsSearch) return items;
 
-        var searches = detection.UnresolvedTokens
-            .Select(t => _resolver.ResolveSelectionAsync(t, cancellationToken))
+        var tokens = detection.UnresolvedTokens;
+        var searches = tokens
+            .Select(t => _resolver.ResolveSelectionAsync(t, cancellationToken, contextDirectories))
             .ToList();
-        var results = (await Task.WhenAll(searches)).Select(r => r.Matches).ToList();
-        cancellationToken.ThrowIfCancellationRequested();
-
+        var results = new IReadOnlyList<FileMatch>?[tokens.Count];
+        var cursors = new int[tokens.Count];
         var seen = new HashSet<string>(items.Select(i => i.Path.Key), StringComparer.Ordinal);
         var budget = Math.Max(0, MaxItems - items.Count);
-        var cursors = new int[results.Count];
-        var advanced = true;
-        while (budget > 0 && advanced)
+        var share = Math.Max(1, (int)Math.Ceiling(budget / (double)tokens.Count));
+
+        // One match per name per pass, from the names in `which`, each up to `cap` matches in total.
+        void Take(IReadOnlyList<int> which, int cap)
         {
-            advanced = false;
-            for (var i = 0; i < results.Count && budget > 0; i++)
+            var advanced = true;
+            while (budget > 0 && advanced)
             {
-                if (cursors[i] >= results[i].Count) continue;
-                var match = results[i][cursors[i]++];
-                advanced = true;
-                var path = _detector.LocalKind(match.Path);
-                if (!seen.Add(path.Key)) continue;
-                items.Add(new PeekItem(path, DisambiguationHint(match.Path, _home)));
-                budget--;
+                advanced = false;
+                foreach (var i in which)
+                {
+                    if (budget == 0) break;
+                    if (results[i] is not { } matches || cursors[i] >= matches.Count || cursors[i] >= cap) continue;
+                    var match = matches[cursors[i]++];
+                    advanced = true;
+                    var path = _detector.LocalKind(match.Path);
+                    if (!seen.Add(path.Key)) continue;
+                    items.Add(new PeekItem(path, DisambiguationHint(match.Path, _home)));
+                    budget--;
+                }
             }
         }
+
+        var pending = Enumerable.Range(0, tokens.Count).ToList();
+        while (pending.Count > 0)
+        {
+            await Task.WhenAny(pending.Select(i => searches[i]));
+            cancellationToken.ThrowIfCancellationRequested();
+            var finished = pending.Where(i => searches[i].IsCompleted).ToList();
+            foreach (var i in finished) results[i] = (await searches[i]).Matches;
+            pending.RemoveAll(finished.Contains);
+
+            var before = items.Count;
+            Take(finished, share);
+            if (pending.Count > 0 && items.Count > before) onProgress?.Invoke(items.ToList());
+        }
+
+        Take(Enumerable.Range(0, tokens.Count).ToList(), int.MaxValue);
         return items;
     }
 
