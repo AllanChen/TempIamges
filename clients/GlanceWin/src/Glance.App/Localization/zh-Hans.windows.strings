@@ -40,7 +40,6 @@
 "%@ is used by another app — choose another hotkey." = "%@ 已被其他 App 占用 — 请换一个快捷键。";
 "%@ is already used by another app. Choose another hotkey in Preferences." = "%@ 已被其他 App 占用，请在偏好设置中换一个快捷键。";
 "Hotkey %@ is used by another app" = "快捷键 %@ 已被其他 App 占用";
-"Alt + Q" = "Alt + Q";
 "Ctrl + Alt + Q" = "Ctrl + Alt + Q";
 "Choose the language Glance uses." = "选择 Glance 使用的语言。";
 "Open windows switch when you reopen them." = "已打开的窗口会在重新打开后切换语言。";

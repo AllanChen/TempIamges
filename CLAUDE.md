@@ -147,7 +147,7 @@ status: `clients/GlanceWin/PLAN.md`. Scope is the client only — do not change
 `server/` (GlanceService, glance-cli, widgets) or `clients/macos` for
 Windows work.
 
-21. **Hotkey:** use `RegisterHotKey` (default `Alt+Q`). If a low-level keyboard
+21. **Hotkey:** use `RegisterHotKey` (default `Ctrl+Shift+K`). If a low-level keyboard
     hook (`WH_KEYBOARD_LL`) is ever added, the rules above apply in Windows
     form: install it on a dedicated thread with its own message loop, keep the
     callback trivial (`PostMessage`/`Dispatcher.BeginInvoke` the work out), and

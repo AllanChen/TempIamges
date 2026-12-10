@@ -30,8 +30,8 @@ code. `run.py` only stops and restarts the Glance built from this checkout. A Re
 
 ## Using Peek
 
-Select text containing a path, URL or filename in any app and press **Alt+Q**
-(change `hotkey` in `%APPDATA%\Glance\settings.json`). Press Alt+Q again or Esc to close.
+Select text containing a path, URL or filename in any app and press **Ctrl+Shift+K**
+(change `hotkey` in `%APPDATA%\Glance\settings.json`). Press Ctrl+Shift+K again or Esc to close.
 
 Glance starts in the notification area (no window). Right- or left-click the
 icon for the menu.

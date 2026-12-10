@@ -243,7 +243,8 @@ internal sealed class PreferencesWindow : Window
         {
             help = L.F("Press %@ to show or hide Peek.", hotkey.DisplayText);
         }
-        var segments = Segments([L.T("Alt + Q"), L.T("Ctrl + Alt + Q"), L.T("Custom")], selected, index =>
+        // The first choice is the default (Ctrl + Shift + K; Ctrl + Alt + K in a development build).
+        var segments = Segments([Hotkey.Default.DisplayText.Replace("+", " + "), L.T("Ctrl + Alt + Q"), L.T("Custom")], selected, index =>
         {
             _hotkeyError = null;
             _customSelected = index == 2;

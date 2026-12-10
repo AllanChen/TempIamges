@@ -22,13 +22,14 @@ public sealed record Hotkey(HotkeyModifiers Modifiers, int VirtualKey)
     public const int VkK = 0x4B;
 
     /// <summary>
-    /// Windows default: Alt+Q (macOS uses Option+Space, but Alt+Space is the window system menu).
+    /// Windows default: Ctrl+Shift+K (macOS uses Option+K; on Windows Alt+letter opens menus).
+    /// RegisterHotKey has no left / right modifiers, so either Shift key works.
     /// A development build defaults to Ctrl+Alt+K, as on macOS, so it doesn't compete with an
     /// installed Glance for the same hotkey.
     /// </summary>
     public static Hotkey Default => ClientEnvironment.IsDevelopmentApp
         ? new(HotkeyModifiers.Control | HotkeyModifiers.Alt, VkK)
-        : new(HotkeyModifiers.Alt, VkQ);
+        : new(HotkeyModifiers.Control | HotkeyModifiers.Shift, VkK);
 
     [JsonIgnore]
     public bool IsValid => Modifiers != HotkeyModifiers.None && VirtualKey is > 0 and < 0xFF;

@@ -173,7 +173,7 @@ public sealed class SearchAndHistoryTests : IDisposable
     [Fact]
     public void HotkeyDisplayText()
     {
-        Assert.Equal("Alt+Q", Hotkey.Default.DisplayText);
+        Assert.Equal("Ctrl+Shift+K", Hotkey.Default.DisplayText);
         Assert.Equal("Ctrl+Shift+F5", new Hotkey(HotkeyModifiers.Control | HotkeyModifiers.Shift, 0x74).DisplayText);
     }
 

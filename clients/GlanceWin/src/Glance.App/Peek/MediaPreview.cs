@@ -25,6 +25,8 @@ internal sealed class MediaPreview : Border
     private readonly TextBlock _placeholder;
     private readonly Border _playBadge;
     private readonly bool _compact;
+    private readonly TextBlock _text;
+    private readonly ScrollViewer _textScroll;
 
     public MediaPreview(MediaInfo info, bool fill, bool compact = false)
     {
@@ -66,9 +68,29 @@ internal sealed class MediaPreview : Border
             Visibility = Visibility.Collapsed,
         };
 
+        _text = new TextBlock
+        {
+            FontFamily = Ui.CodeFont,
+            FontSize = Ui.Number("CaptionSize"),
+            Foreground = Ui.Brush("TextPrimaryBrush"),
+            TextWrapping = TextWrapping.NoWrap,
+            Margin = new Thickness(14, 12, 14, 12),
+        };
+        // Peek never takes focus, but the wheel still scrolls the content under the pointer.
+        _textScroll = new ScrollViewer
+        {
+            Content = _text,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Focusable = false,
+            Background = Ui.Brush("SurfaceBrush"),
+            Visibility = Visibility.Collapsed,
+        };
+
         _layers.Children.Add(_placeholder);
         _layers.Children.Add(_image);
         _layers.Children.Add(_iconStack);
+        _layers.Children.Add(_textScroll);
         _layers.Children.Add(_playBadge);
         Child = _layers;
 
@@ -88,6 +110,18 @@ internal sealed class MediaPreview : Border
     {
         _placeholder.BeginAnimation(OpacityProperty, null);
         _placeholder.Visibility = Visibility.Collapsed;
+
+        // A text / Markdown file shows its content; the sidebar thumbnail keeps the icon.
+        if (!_compact && media.TextPreview is { Length: > 0 } text)
+        {
+            _text.Text = text;
+            _textScroll.Visibility = Visibility.Visible;
+            _image.Visibility = Visibility.Collapsed;
+            _iconStack.Visibility = Visibility.Collapsed;
+            _playBadge.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _textScroll.Visibility = Visibility.Collapsed;
 
         if (media.Image is not null && !media.IsIcon)
         {

@@ -150,10 +150,10 @@ internal sealed class PeekWindow : FloatingWindow
             CornerRadius = new CornerRadius(14),
             Child = preview,
             Cursor = Cursors.Hand,
-            ToolTip = OpenTooltip(info),
+            ToolTip = ClickTooltip(info),
         };
         Ui.RoundClip(body, 14);
-        body.MouseLeftButtonUp += (_, _) => OpenRequested?.Invoke(_infos.Count > 0 ? _infos[0] : info);
+        body.MouseLeftButtonUp += (_, _) => Activate(_infos.Count > 0 ? _infos[0] : info);
 
         var meta = Ui.Text(MetaLine(info), "CaptionText");
         meta.Margin = new Thickness(CardInset, 0, CardInset, 0);
@@ -351,10 +351,10 @@ internal sealed class PeekWindow : FloatingWindow
                 CornerRadius = new CornerRadius(14),
                 Child = preview,
                 Cursor = Cursors.Hand,
-                ToolTip = OpenTooltip(info),
+                ToolTip = ClickTooltip(info),
             };
             Ui.RoundClip(body, 14);
-            body.MouseLeftButtonUp += (_, _) => OpenRequested?.Invoke(_infos[_selected]);
+            body.MouseLeftButtonUp += (_, _) => Activate(_infos[_selected]);
             Grid.SetRow(body, 1);
             detail.Children.Add(body);
 
@@ -434,7 +434,7 @@ internal sealed class PeekWindow : FloatingWindow
         row.MouseLeave += (_, _) => { if (_selected != index) row.Background = Brushes.Transparent; };
         row.MouseLeftButtonUp += (_, e) =>
         {
-            if (e.ClickCount >= 2) OpenRequested?.Invoke(_infos[index]);
+            if (e.ClickCount >= 2) Activate(_infos[index]);
             else _selectSplit?.Invoke(index);
         };
 
@@ -557,6 +557,22 @@ internal sealed class PeekWindow : FloatingWindow
 
     private static string OpenTooltip(MediaInfo info) =>
         info.IsLocal ? L.T("Open") : L.T("Open in browser");
+
+    /// <summary>
+    /// A file Glance can't show (a DLL, an archive, an Office document…) is located rather than
+    /// opened when its card is clicked, as on macOS; the header's Open button still hands it to Windows.
+    /// </summary>
+    private static bool LocatesOnClick(MediaInfo info) => info is { Kind: MediaKind.Other, IsLocal: true };
+
+    private static string ClickTooltip(MediaInfo info) =>
+        LocatesOnClick(info) ? L.T("Show in Explorer") : OpenTooltip(info);
+
+    /// <summary>A click on an item's card: open it, or show where it is when Glance can't open it.</summary>
+    private void Activate(MediaInfo info)
+    {
+        if (LocatesOnClick(info)) RevealRequested?.Invoke(info);
+        else OpenRequested?.Invoke(info);
+    }
 
     internal static string MetaLine(MediaInfo info)
     {

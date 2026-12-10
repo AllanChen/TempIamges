@@ -245,8 +245,18 @@ internal sealed class PeekController
         }
         else
         {
-            ShowWindow();
-            _window.ShowLoading(detection.UnresolvedTokens[0]);
+            // Files named by a full path are certain: they are shown at once and stay first, and
+            // whatever the name search finds is added after them.
+            var certain = ToInfos(detection.Resolved.Select(p => new PeekItem(p, detection.HintFor(p))).ToList());
+            if (certain.Count > 0)
+            {
+                loading.Add(ShowMoreAsync(certain, id, ct));
+            }
+            else
+            {
+                ShowWindow();
+                _window.ShowLoading(detection.UnresolvedTokens[0]);
+            }
             // Several names were selected: the ones found first are shown while the rest are
             // still being searched. Later results are only ever added after them.
             void OnProgress(IReadOnlyList<PeekItem> partial) => _window.Dispatcher.BeginInvoke(() =>

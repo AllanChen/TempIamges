@@ -166,6 +166,76 @@ public sealed class PathDetectorTests
         Assert.Equal(DetectedKind.UnresolvedRelativePath, hit.Kind);
     }
 
+    [Theory]
+    [InlineData(@"● Update(src\Glance.App\Peek\MediaPreview.cs)", @"src\Glance.App\Peek\MediaPreview.cs")]
+    [InlineData("Read(src/Glance.App/Peek/MediaPreview.cs)", "src/Glance.App/Peek/MediaPreview.cs")]
+    public void AFolderNamedLikeAFormatDoesNotEndARelativePath(string text, string expected)
+    {
+        // ".App" is a known format, but here it is a folder on the way to the file.
+        var hit = Assert.Single(Detect(text));
+        Assert.Equal(new DetectedPath(DetectedKind.UnresolvedRelativePath, expected), hit);
+    }
+
+    [Fact]
+    public void ARootedPathThroughAFolderNamedLikeAFormatReachesTheFile()
+    {
+        // A build output line: the folder "Glance.App" is not the hit, and not a name to search for either.
+        const string dll = @"D:\repo\src\Glance.App\bin\Debug\net10.0-windows10.0.19041.0\win-x64\Glance.dll";
+        Assert.Equal([new DetectedPath(DetectedKind.LocalOther, dll)], Detect(@"  Glance.App -> " + dll, dll, @"D:\repo\src\Glance.App\"));
+
+        // The same for a file of a known format.
+        const string cs = @"D:\repo\src\Glance.App\Peek\MediaPreview.cs";
+        Assert.Equal(new DetectedPath(DetectedKind.LocalText, cs), Assert.Single(Detect("edited " + cs + " just now", cs)));
+    }
+
+    [Fact]
+    public void AnExistingFileOfUnknownFormatIsFoundInsideOtherText()
+    {
+        const string dll = @"D:\repo\out\tool.dll";
+        const string png = @"D:\repo\out\shot.png";
+        var hits = Detect($"built {dll} and wrote {png}", dll, png);
+        Assert.Equal([new DetectedPath(DetectedKind.LocalImage, png), new DetectedPath(DetectedKind.LocalOther, dll)], hits);
+        // Not on disk: no guess.
+        Assert.DoesNotContain(Detect($"built {dll}"), h => h.IsResolved);
+        // A folder is still only offered when nothing else was found.
+        Assert.Equal([new DetectedPath(DetectedKind.LocalImage, png)], Detect($@"in D:\repo\out see {png}", png, @"D:\repo\out\"));
+    }
+
+    [Fact]
+    public void ANameWrappedOntoAnIndentedLineIsRejoined()
+    {
+        // PowerShell wraps a long name inside its column and indents the rest.
+        const string row = "-a----         2026/12/3     20:19        2014736 clipboard-DA224852-373C-472B-A405-9260B85880B6.Remo\r\n"
+                           + "                                                  ve Objects.png";
+        Assert.Equal([new DetectedPath(DetectedKind.UnresolvedFilename, "clipboard-DA224852-373C-472B-A405-9260B85880B6.Remove Objects.png")],
+            Detect(row));
+
+        // Other rows of the same selection are untouched.
+        var rows = Detect("-a----  2026/12/3  20:19  100 first.png\r\n" + row + "\r\n-a----  2026/12/3  20:19  200 last.md");
+        Assert.Equal(["first.png", "clipboard-DA224852-373C-472B-A405-9260B85880B6.Remove Objects.png", "last.md"], rows.Select(r => r.Value));
+    }
+
+    [Fact]
+    public void APathWrappedOntoAnIndentedLineIsRejoinedNextToPathsThatWereFound()
+    {
+        const string found = @"D:\tmp\resolver_head.txt";
+        var hits = Detect("files: `clients\\GlanceWin\\src\\Glance.Core\\Search\\res\n  olver_mid.txt`, `" + found + "`", found);
+        Assert.Equal(
+            [new DetectedPath(DetectedKind.LocalText, found),
+             new DetectedPath(DetectedKind.UnresolvedRelativePath, @"clients\GlanceWin\src\Glance.Core\Search\resolver_mid.txt")],
+            hits);
+    }
+
+    [Fact]
+    public void SeparateLinesAreNotJoinedIntoOneName()
+    {
+        // Not indented: two lines of a list, not one wrapped name.
+        Assert.Equal(["notes.md"], Detect("my\nnotes.md").Select(r => r.Value));
+        Assert.Equal(["a.png", "b.png"], Detect("a.png\n  b.png").Select(r => r.Value));
+        // Indented, but the line before ends with a space: a new word, not the rest of one.
+        Assert.Equal(["notes.md"], Detect("see \n  notes.md").Select(r => r.Value));
+    }
+
     [Fact]
     public void BareFilenamePhraseStaysWhole()
     {
@@ -187,10 +257,13 @@ public sealed class PathDetectorTests
     }
 
     [Fact]
-    public void UnknownFormatNeedsTheWholeSelectionAndAnExistingFile()
+    public void UnknownFormatNeedsAnExistingFileAtAFullPath()
     {
         Assert.DoesNotContain(Detect(@"C:\work\notes.xyz"), h => h.IsResolved);
-        Assert.DoesNotContain(Detect(@"see C:\work\notes.xyz", @"C:\work\notes.xyz"), h => h.Kind == DetectedKind.LocalOther);
+        // A full path inside other text says exactly which file is meant, so it counts too.
+        Assert.Equal([new DetectedPath(DetectedKind.LocalOther, @"C:\work\notes.xyz")], Detect(@"see C:\work\notes.xyz", @"C:\work\notes.xyz"));
+        // A bare name of unknown format in prose is still only a guess.
+        Assert.DoesNotContain(Detect("see notes.qqq", @"C:\work\notes.qqq"), h => h.IsResolved);
     }
 
     [Theory]

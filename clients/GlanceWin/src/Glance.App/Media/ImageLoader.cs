@@ -11,6 +11,9 @@ namespace Glance.App.Media;
 internal sealed record LoadedMedia(MediaInfo Info, ImageSource? Image, bool IsIcon, string? Error)
 {
     public bool Failed => Image is null && Error is not null;
+
+    /// <summary>The beginning of a text / Markdown file, shown in Peek in place of the file icon.</summary>
+    public string? TextPreview { get; init; }
 }
 
 /// <summary>
@@ -101,12 +104,17 @@ internal sealed class ImageLoader
         var isProgram = info.IsLocal && info.Extension == "exe";
         if (info.Kind == MediaKind.Other && !isProgram && Artwork(info) is { } artwork)
             return new LoadedMedia(info with { FileSize = size }, artwork, true, null);
+        // Text and Markdown show their content in Peek, as on macOS (the icon stays as the fallback
+        // and for the sidebar thumbnail).
+        var text = info.IsLocal && info.Kind is MediaKind.Text or MediaKind.Markdown
+            ? await Task.Run(() => Glance.Core.Content.TextPreview.Read(info.Location))
+            : null;
         if (info.IsLocal)
         {
             var thumb = await ShellThumbnails.GetAsync(info.Location, 256);
-            if (thumb is not null) return new LoadedMedia(info with { FileSize = size }, thumb, true, null);
+            if (thumb is not null) return new LoadedMedia(info with { FileSize = size }, thumb, true, null) { TextPreview = text };
         }
-        return new LoadedMedia(info with { FileSize = size }, await IconFor(info), true, null);
+        return new LoadedMedia(info with { FileSize = size }, await IconFor(info), true, null) { TextPreview = text };
     }
 
     /// <summary>File-type icon by extension (works for remote and missing files): shared artwork first, then the shell's icon.</summary>

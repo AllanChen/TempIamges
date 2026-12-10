@@ -79,7 +79,9 @@ public sealed class PathDetector
 
         // Longest first so "markdown" wins over "md".
         var ext = string.Join("|", FileKinds.AllLocal.OrderByDescending(e => e.Length).Select(Regex.Escape));
-        var tail = $@"+?\.(?i:{ext})";
+        // An extension followed by a separator is a folder name ("…\src\Glance.App\bin\…"), not
+        // the end of the path.
+        var tail = $@"+?\.(?i:{ext})(?![\\/])";
 
         _http = Make(@"https?:?//[^\s""'<>]+");
         _bareDomain = Make(@"(?<![A-Za-z0-9._/@\\-])(?:www\.[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+|[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|net|org|io|ai|app|dev|co|me|info|xyz|page|site|store|tech|gov|edu))(?:/[^\s""'<>()\[\]{},\\]*)?(?![A-Za-z0-9])");
@@ -89,7 +91,9 @@ public sealed class PathDetector
         _env = Make(@"%[A-Za-z_][A-Za-z0-9_()]*%[\\/]" + WinChar + tail);
         _home = Make(@"(?<![\p{L}\p{N}_])~[\\/]" + WinChar + tail);
         _posix = Make(@"(?<![\p{L}\p{N}_.:~\\/%-])/" + PosixChar + tail);
-        _relative = Make(@"(?<![\p{L}\p{N}_/\\~:%])(?:\.{1,2}[\\/])*[\p{L}\p{N}_.\-]+[\\/][\p{L}\p{N}_.\\/\- \t()]+?\.(?i:" + ext + @")(?![\p{L}\p{N}])");
+        // An extension followed by a separator is a folder name, not the end of the path:
+        // "src\Glance.App\Peek\MediaPreview.cs" must not stop at "src\Glance.App" (".app" is a known format).
+        _relative = Make(@"(?<![\p{L}\p{N}_/\\~:%])(?:\.{1,2}[\\/])*[\p{L}\p{N}_.\-]+[\\/][\p{L}\p{N}_.\\/\- \t()]+?\.(?i:" + ext + @")(?![\p{L}\p{N}\\/])");
         // Group 1 is the name (stem of 1+ characters, e.g. "a.svg"; macOS 9769fab); an optional
         // "](" or " (" after it marks a link like "a.gif (dir/a.gif)".
         _bareFile = Make(@"(?<![\p{L}\p{N}_./\\~:%-])([\p{L}\p{N}_][\p{L}\p{N}_.\- ]*?\.(?i:" + ext + @")(?![\p{L}\p{N}]))(?:\]?[ \t]*\()?");
@@ -132,6 +136,10 @@ public sealed class PathDetector
                 var unwrapped = UnwrapLines(trimmed);
                 if (unwrapped != trimmed) results = CollectAll(unwrapped);
             }
+            else
+            {
+                results = RejoinWrappedNames(trimmed, results);
+            }
             Log.Info($"PathDetector: detected {results.Count} candidate(s)");
             return results;
         }
@@ -140,6 +148,64 @@ public sealed class PathDetector
             Log.Warning("PathDetector: regex timed out; selection ignored");
             return [];
         }
+    }
+
+    /// <summary>
+    /// A terminal breaks a long name or path across lines and indents the rest, so only its tail
+    /// is detected ("…B6.Remo" / "        ve Objects.png" yields "ve Objects.png"). Such a tail is
+    /// replaced by the whole name read from the text with its lines joined. Other hits stay as
+    /// they are: joining every line would run separate rows of a listing together.
+    /// </summary>
+    private List<DetectedPath> RejoinWrappedNames(string text, List<DetectedPath> results)
+    {
+        if (text.IndexOf('\n') < 0 || !results.Any(r => r.IsUnresolved)) return results;
+        var lines = text.Split('\n').Select(l => l.TrimEnd('\r')).ToList();
+
+        // The tail starts an indented line, and the line before it ends mid-word — not with a
+        // space, and not with a name that is already complete ("a.png" / "  b.png" are two files).
+        bool ContinuesAWrappedLine(string value)
+        {
+            for (var i = 1; i < lines.Count; i++)
+            {
+                var line = lines[i];
+                if (line.Length == 0 || !char.IsWhiteSpace(line[0])) continue;
+                if (!line.TrimStart().StartsWith(value, StringComparison.Ordinal)) continue;
+                var before = lines[i - 1];
+                if (before.Length == 0 || char.IsWhiteSpace(before[^1])) continue;
+                if (FileKinds.AllLocal.Contains(FileKinds.ExtensionOf(before))) continue;
+                return true;
+            }
+            return false;
+        }
+
+        List<DetectedPath>? joined = null;
+        var rejoined = new List<DetectedPath>(results.Count);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var changed = false;
+        foreach (var result in results)
+        {
+            var item = result;
+            if (result.IsUnresolved && ContinuesAWrappedLine(result.Value))
+            {
+                joined ??= CollectAll(UnwrapLines(text));
+                var whole = joined.FirstOrDefault(j => j.Value.Length > result.Value.Length
+                                                       && j.Value.EndsWith(result.Value, StringComparison.Ordinal));
+                if (whole is not null)
+                {
+                    item = whole;
+                    changed = true;
+                }
+            }
+            if (seen.Add(item.Key)) rejoined.Add(item);
+        }
+        if (!changed) return results;
+
+        // The head of a rejoined name may have been picked up as a name of its own.
+        var wholes = rejoined.Where(r => !results.Contains(r)).ToList();
+        rejoined.RemoveAll(r => r.IsUnresolved && results.Contains(r)
+                                && wholes.Any(w => w.Value.Contains(r.Value, StringComparison.Ordinal)));
+        Log.Info($"PathDetector: rejoined {wholes.Count} name(s) wrapped across lines");
+        return rejoined;
     }
 
     /// <summary>
@@ -210,13 +276,24 @@ public sealed class PathDetector
             foreach (Match m in regex.Matches(text)) hits.Add(new Hit(m.Index, m.Length, m.Value, priority));
         }
 
+        // A rooted pattern runs on to the next known extension, so a path of an unknown format
+        // swallows the path after it ("built D:\a\tool.dll and wrote D:\a\shot.png"). Searching
+        // again from just after each start finds the later path as a hit of its own; the loop
+        // below skips whatever lies inside a hit that did validate.
+        void AddRootedHits(Regex regex, int priority)
+        {
+            var count = 0;
+            for (var m = regex.Match(text); m.Success && count++ < 64; m = regex.Match(text, m.Index + 1))
+                hits.Add(new Hit(m.Index, m.Length, m.Value, priority));
+        }
+
         AddHits(_http, 0);
-        AddHits(_fileUrl, 1);
-        AddHits(_drive, 2);
-        AddHits(_unc, 2);
-        AddHits(_env, 2);
-        AddHits(_home, 2);
-        AddHits(_posix, 3);
+        AddRootedHits(_fileUrl, 1);
+        AddRootedHits(_drive, 2);
+        AddRootedHits(_unc, 2);
+        AddRootedHits(_env, 2);
+        AddRootedHits(_home, 2);
+        AddRootedHits(_posix, 3);
         AddHits(_relative, 4);
         AddHits(_bareDomain, 5);
 
@@ -271,19 +348,26 @@ public sealed class PathDetector
             }
         }
 
-        if (results.Count == 0)
+        // Rooted paths the file patterns didn't take: an existing file of a format Glance doesn't
+        // know ("…\win-x64\Glance.dll") is always a hit; a folder only when nothing else was found.
+        var onlyFiles = results.Count > 0;
+        foreach (var hit in FolderHits(text))
         {
-            foreach (var hit in FolderHits(text))
-            {
-                if (hit.Index < lastEnd) continue;
-                if (ResolveFolderCandidate(hit.Text) is { } folder && seen.Add(folder.Key))
-                {
-                    results.Add(folder);
-                    lastEnd = hit.Index + hit.Length;
-                    consumed.Add((hit.Index, lastEnd));
-                }
-            }
+            if (consumed.Any(r => hit.Index >= r.Start && hit.Index < r.End)) continue;
+            // These patterns run to the end of the line: stop before a path that was already taken.
+            var end = consumed.Where(r => r.Start > hit.Index).Select(r => r.Start)
+                .Append(hit.Index + hit.Length).Min();
+            if (ResolveFolderCandidate(hit.Text[..(end - hit.Index)]) is not { } item) continue;
+            if (item.Kind == DetectedKind.LocalFolder && onlyFiles) continue;
+            consumed.Add((hit.Index, end));
+            if (seen.Add(item.Key)) results.Add(item);
         }
+
+        // A bare name that is a folder on the way to a file already found ("Glance.App -> D:\…\Glance.App\bin\…")
+        // names that folder, not another file to search for.
+        var foldersOnTheWay = results.Where(r => r.IsLocal)
+            .SelectMany(r => (Path.GetDirectoryName(r.Value) ?? "").Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var bareCount = 0;
         foreach (Match m in _bareFile.Matches(text))
@@ -298,7 +382,7 @@ public sealed class PathDetector
                 && target.Equals(name.Value, StringComparison.OrdinalIgnoreCase)) continue;
             // Shorter forms of a phrase ("see my photo.png") are the resolver's fallback terms.
             var token = ListingRowName(text, name) ?? name.Value;
-            if (!seen.Add(token)) continue;
+            if (foldersOnTheWay.Contains(token) || !seen.Add(token)) continue;
             results.Add(new DetectedPath(DetectedKind.UnresolvedFilename, token));
             bareCount++;
         }
@@ -400,10 +484,13 @@ public sealed class PathDetector
     {
         var candidate = TrimTrailing(raw.Trim(), FolderTrailingPunctuation);
         // Windows folder names often contain spaces ("Program Files"), so the folder regexes
-        // run to the end of the line. Drop trailing words until an existing directory remains.
+        // run to the end of the line. Drop trailing words until an existing directory remains —
+        // or an existing file, whatever its format: the full path says exactly which file is meant.
         while (candidate.Length > 0)
         {
             var local = ToLocalPath(candidate);
+            if (local is not null && !local.Contains("..") && _fs.FileExists(local))
+                return LocalKind(local);
             if (local is not null && _fs.DirectoryExists(local))
             {
                 var ext = FileKinds.ExtensionOf(local);

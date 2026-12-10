@@ -13,7 +13,7 @@ public sealed class ClientEnvironmentTests
         Assert.False(ClientEnvironment.IsDevelopmentApp);
         Assert.Equal("Glance", ClientEnvironment.AppName);
         Assert.Equal("Glance.App", ClientEnvironment.InstanceId);
-        Assert.Equal(new Hotkey(HotkeyModifiers.Alt, Hotkey.VkQ), Hotkey.Default);
+        Assert.Equal(new Hotkey(HotkeyModifiers.Control | HotkeyModifiers.Shift, Hotkey.VkK), Hotkey.Default);
         Assert.Equal("Glance", Path.GetFileName(AppPaths.Default.DataDirectory));
         Assert.Equal("Glance", Path.GetFileName(AppPaths.Default.CacheDirectory));
     }

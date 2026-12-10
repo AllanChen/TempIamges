@@ -16,8 +16,8 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.True(store.Current.PeekEnabled);
         Assert.True(store.Current.ReadClipboard);
         Assert.Equal(Hotkey.Default, store.Current.Hotkey);
-        Assert.Equal(HotkeyModifiers.Alt, store.Current.Hotkey.Modifiers);
-        Assert.Equal(Hotkey.VkQ, store.Current.Hotkey.VirtualKey);
+        Assert.Equal(HotkeyModifiers.Control | HotkeyModifiers.Shift, store.Current.Hotkey.Modifiers);
+        Assert.Equal(Hotkey.VkK, store.Current.Hotkey.VirtualKey);
     }
 
     [Fact]

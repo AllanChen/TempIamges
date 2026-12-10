@@ -18,7 +18,7 @@ namespace Glance.Setup.Engine
         public static string TitleInstall(string v) => T("Install Glance " + v, "安装 Glance " + v);
         public static string TitleUpdate(string v) => T("Update Glance to " + v, "将 Glance 更新到 " + v);
         public static string TitleReinstall(string v) => T("Reinstall Glance " + v, "重新安装 Glance " + v);
-        public static string SubtitleInstall => T("Select a path, image or link, then press Alt + Q.", "选中路径、图片或链接，然后按 Alt + Q。");
+        public static string SubtitleInstall => T("Select a path, image or link, then press Ctrl + Shift + K.", "选中路径、图片或链接，然后按 Ctrl + Shift + K。");
         public static string SubtitleKept => T("Your settings, history and sign-in are kept.", "你的设置、历史记录和登录信息都会保留。");
         public static string InstallTo => T("Install to", "安装位置");
         public static string Change => T("Change…", "更改…");
@@ -68,7 +68,7 @@ namespace Glance.Setup.Engine
         public static string DoneSubtitle(int seconds) => T("Installed in " + seconds + (seconds == 1 ? " second." : " seconds."), "用时 " + seconds + " 秒完成安装。");
         public static string DoneSubtitleUpdated(string v) => T("Updated to " + v + ".", "已更新到 " + v + "。");
         public static string DoneSubtitleReopened(string v) => T("Updated to " + v + ". Glance has been reopened.", "已更新到 " + v + "，Glance 已重新打开。");
-        public static string TipTitle => T("Select anything, then press Alt + Q", "选中任意内容，然后按 Alt + Q");
+        public static string TipTitle => T("Select anything, then press Ctrl + Shift + K", "选中任意内容，然后按 Ctrl + Shift + K");
         public static string TipBody => T("Glance previews the file, image or link right where you are.", "Glance 会就地预览文件、图片或链接。");
         public static string OpenNow => T("Open Glance now", "立即打开 Glance");
         public static string Finish => T("Finish", "完成");

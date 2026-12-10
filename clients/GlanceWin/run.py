@@ -182,7 +182,7 @@ def launch(exe: Path, configuration: str) -> None:
         out("\n[run.py] Glance is running but logged errors (above).")
     else:
         name = "Glance Dev" if development else "Glance"
-        hotkey = "Ctrl+Alt+K" if development else "Alt+Q"
+        hotkey = "Ctrl+Alt+K" if development else "Ctrl+Shift+K"
         out(f"\n{name} is running. It has no main window: look for its icon in the notification")
         out("area (bottom-right of the taskbar; click ^ if hidden" + (", the one with a dot" if development else "") + ").")
         out(f"Select a path/URL and press {hotkey} (the default; Preferences may have changed it).")

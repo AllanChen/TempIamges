@@ -13,7 +13,7 @@ untouched; Windows is just another client of the same backend API.
 | Stack | C# / .NET 10 (LTS) / WPF + Win32 interop |
 | Libraries | WebView2, AvalonEdit, Markdig, LibVLCSharp, SkiaSharp, NSec, Velopack (tray icon: own Shell_NotifyIcon wrapper) |
 | Minimum OS | Windows 10 22H2 x64, Windows 11 |
-| Default hotkey | `Alt+Q` via `RegisterHotKey` (no low-level hook in v1) |
+| Default hotkey | `Ctrl+Shift+K` via `RegisterHotKey` (no low-level hook in v1; `Alt+Q` until 2026-12-10) |
 | Theme | Light only. Figma layout/geometry is kept 1:1; colors come from the light token set in `src/Glance.App/Theme/Tokens.xaml` |
 | Window chrome | Windows-style caption buttons (right side), light |
 | Distribution | Velopack: `GlanceSetup.exe` + portable zip + auto-update feed hosted on the website. Unsigned (SmartScreen "More info → Run anyway" on first run) |

@@ -123,7 +123,7 @@ Cloudflare 凭据只通过环境变量提供，不写进源码。
 2. 右键 zip →「全部解压缩」，把解压出的文件夹放到固定位置，例如 `C:\Users\你的用户名\AppData\Local\Programs\Glance`。开机启动会记住这个位置，之后不要移动它。
 3. 打开文件夹，双击 `Glance.exe`。
 4. 如果出现「Windows 已保护你的电脑」：点「更多信息」→「仍要运行」。Glance for Windows 目前还没有代码签名，可以用上方的 SHA-256 核对下载是否完整。
-5. Glance 会出现在任务栏右下角的通知区域。选中任意路径、链接或文件名，按 `Alt+Q` 预览；可在「偏好设置」中更改快捷键、开机启动和资源管理器右键菜单。
+5. Glance 会出现在任务栏右下角的通知区域。选中任意路径、链接或文件名，按 `Ctrl+Shift+K` 预览；可在「偏好设置」中更改快捷键、开机启动和资源管理器右键菜单。
 6. 网页、PDF 或 Markdown 无法显示时，按提示安装 Microsoft Edge WebView2 Runtime（Windows 11 已自带）。
 
 卸载：在「偏好设置」关闭「随 Windows 启动」和资源管理器右键菜单 → 从通知区域图标退出 Glance → 删除程序文件夹。如需同时删除设置、历史和登录信息，再删除 `%APPDATA%\Glance` 和 `%LOCALAPPDATA%\Glance`。
@@ -134,7 +134,7 @@ English:
 2. Right-click the zip → Extract All, and put the folder somewhere permanent, for example `%LOCALAPPDATA%\Programs\Glance`. Start with Windows remembers this location, so don't move the folder later.
 3. Open the folder and double-click `Glance.exe`.
 4. If Windows shows "Windows protected your PC", click More info → Run anyway. Glance for Windows isn't code-signed yet; you can check the download with the SHA-256 above.
-5. Glance appears in the notification area. Select any path, link or file name and press `Alt+Q` to preview it. Change the hotkey, startup and File Explorer menu in Preferences.
+5. Glance appears in the notification area. Select any path, link or file name and press `Ctrl+Shift+K` to preview it. Change the hotkey, startup and File Explorer menu in Preferences.
 6. If web pages, PDFs or Markdown don't show, install the Microsoft Edge WebView2 Runtime when Glance asks (Windows 11 already has it).
 
 Uninstall: in Preferences, turn off Start with Windows and the File Explorer menu → quit Glance from its notification-area icon → delete the folder. To also remove settings, history and sign-in, delete `%APPDATA%\Glance` and `%LOCALAPPDATA%\Glance`.
