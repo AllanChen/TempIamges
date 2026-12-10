@@ -5,7 +5,7 @@
 - [计费 V1 与购买链接](glance-billing-v1.md) · [历史定价 PRD](glance-pricing-prd.md)
 - [计费状态审计](glance-billing-state-audit.md) · [任务积分审计](glance-task-credit-audit.md)
 - [AI 预览计划](glance-ai-preview-plan.md) · [任务清单](glance-ai-preview-tasks.md)
-- [产品 PRD](product/PRD-ImageViewer.md) · [文件搜索规则](architecture/SEARCH_RULES.md)
+- [产品 PRD](product/PRD-ImageViewer.md) · [文件搜索规则](architecture/SEARCH_RULES.md) · [搜索优化策略](architecture/SEARCH_OPTIMIZATION.md)
 - [历史记录](history/) · [归档](archive/)
 - [App UI 规格与设计计划](../design/app/specs/) · [服务端文档](../server/GlanceService/docs/) · [SEO 与官网发布记录](../website/seo/README.md)
 
