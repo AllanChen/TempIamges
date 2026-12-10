@@ -14,7 +14,7 @@ enum BillingSecureStore {
     let storageKey = prefix + key
     if let data = UserDefaults.standard.data(forKey: storageKey) { return data }
     let marker = storageKey + ".keychainRollbackComplete"
-    guard !UserDefaults.standard.bool(forKey: marker) else { return nil }
+    guard !ClientEnvironment.isDevelopmentApp, !UserDefaults.standard.bool(forKey: marker) else { return nil }
     UserDefaults.standard.set(true, forKey: marker)
     let query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,

@@ -12,7 +12,7 @@ extension AppDelegate {
 
         // Glance
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Glance")
+        let appMenu = NSMenu(title: ClientEnvironment.appName)
         appMenu.addItem(menuItem("About Glance", #selector(showAboutFromMenu(_:)), target: self))
         #if !MAS
         appMenu.addItem(menuItem("Check for Updates…", #selector(AppUpdater.checkForUpdates(_:)), target: AppUpdater.shared))
@@ -202,7 +202,7 @@ extension AppDelegate {
     /// user is most likely to want this; the menu item alone is rarely found.
     func offerDefaultViewerIfNeeded() {
         let prefs = Preferences.shared
-        guard !prefs.hasOfferedDefaultViewer else { return }
+        guard !ClientEnvironment.isDevelopmentApp, !prefs.hasOfferedDefaultViewer else { return }
         prefs.hasOfferedDefaultViewer = true
         let current = NSWorkspace.shared.urlForApplication(toOpen: UTType.image)?.standardizedFileURL
         guard current != Bundle.main.bundleURL.standardizedFileURL else { return }

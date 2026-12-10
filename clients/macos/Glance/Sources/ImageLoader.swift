@@ -93,7 +93,7 @@ final class RemoteMediaDiskCache {
 
     private init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        directory = base.appendingPathComponent("Glance/RemoteMedia", isDirectory: true)
+        directory = base.appendingPathComponent(ClientEnvironment.appName).appendingPathComponent("RemoteMedia", isDirectory: true)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 30
         config.timeoutIntervalForResource = 120
@@ -204,8 +204,14 @@ struct MediaInfo {
     /// searched for.
     var searchToken: String? = nil
     var sourceAppName: String? = nil
+    var applicationIcon: NSImage? = nil
 
     enum Kind { case image, video, markdown, text, pdf, webPage, other, folder }
+
+    /// Search placeholders and in-memory previews have no original file to select.
+    var revealURL: URL? {
+        isLocal && url.isFileURL && searchToken == nil ? url : nil
+    }
 
     var filename: String { url.lastPathComponent }
     var formatName: String { (filename as NSString).pathExtension.uppercased() }
@@ -372,6 +378,9 @@ class ImageLoader {
             if info.isLocal {
                 DispatchQueue.global(qos: .utility).async { [weak self] in
                     info.fileSize = self?.fileSize(at: url.path)
+                    if info.isOther && url.pathExtension.lowercased() == "app" {
+                        info.applicationIcon = NSWorkspace.shared.icon(forFile: url.path)
+                    }
                     beginLoad(info)
                 }
             } else {

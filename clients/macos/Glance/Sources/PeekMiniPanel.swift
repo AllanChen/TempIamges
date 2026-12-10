@@ -2,23 +2,26 @@ import AppKit
 import AVFoundation
 
 extension NSWorkspace {
-    /// A nonactivating Peek can be key while the source app still owns focus.
+    /// A preview can be key while the source app still owns focus.
     /// Bring Finder forward first, then let it select the item in its window.
-    @MainActor func revealFromPeek(_ url: URL) {
+    func revealInFinder(_ url: URL) {
         guard url.isFileURL else { return }
-        let finderID = "com.apple.finder"
-        guard frontmostApplication?.bundleIdentifier != finderID,
-              let finderURL = urlForApplication(withBundleIdentifier: finderID) else {
-            activateFileViewerSelecting([url])
-            return
-        }
-        if #available(macOS 14.0, *) {
-            NSApp.yieldActivation(toApplicationWithBundleIdentifier: finderID)
-        }
-        let configuration = NSWorkspace.OpenConfiguration()
-        configuration.activates = true
-        openApplication(at: finderURL, configuration: configuration) { _, _ in
-            DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+        // Finish the click's window activation before handing focus to Finder.
+        DispatchQueue.main.async {
+            let finderID = "com.apple.finder"
+            guard self.frontmostApplication?.bundleIdentifier != finderID,
+                  let finderURL = self.urlForApplication(withBundleIdentifier: finderID) else {
+                self.activateFileViewerSelecting([url])
+                return
+            }
+            if #available(macOS 14.0, *) {
+                NSApp.yieldActivation(toApplicationWithBundleIdentifier: finderID)
+            }
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            self.openApplication(at: finderURL, configuration: configuration) { _, _ in
+                DispatchQueue.main.async { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
         }
     }
 }
@@ -72,7 +75,7 @@ final class PeekMiniPanel: NSPanel {
     private enum Content {
         case idle
         case loading(name: String, meta: String)
-        case failure(name: String, meta: String, title: String, message: String, retryTitle: String?)
+        case failure(name: String, meta: String, title: String, message: String, retryTitle: String?, revealURL: URL?, artwork: NSImage?)
         case media
     }
 
@@ -157,10 +160,10 @@ final class PeekMiniPanel: NSPanel {
     }
 
     func showFailure(name: String, meta: String, title: String, message: String,
-                     retryTitle: String?, anchor: PeekMiniAnchor? = nil) {
+                     retryTitle: String?, revealURL: URL? = nil, artwork: NSImage? = nil, anchor: PeekMiniAnchor? = nil) {
         resetMedia()
         if let anchor { self.anchor = anchor }
-        content = .failure(name: name, meta: meta, title: title, message: message, retryTitle: retryTitle)
+        content = .failure(name: name, meta: meta, title: title, message: message, retryTitle: retryTitle, revealURL: revealURL, artwork: artwork)
         render()
         present()
     }
@@ -199,11 +202,12 @@ final class PeekMiniPanel: NSPanel {
             guard let self, token == self.generation else { return }
             guard !reported else { return }
             reported = true
-            let info = self.infos.first
-            self.showFailure(name: info?.filename ?? "", meta: info.map(Self.location(of:)) ?? "",
+            let info = self.infos[self.focused]
+            self.showFailure(name: info.filename, meta: Self.location(of: info),
                              title: "Can't open this file".localized,
-                             message: self.failureMessage?(info?.url) ?? "",
-                             retryTitle: "Try again".localized)
+                             message: self.failureMessage?(info.url) ?? "",
+                             retryTitle: "Try again".localized, revealURL: info.revealURL,
+                             artwork: FileTypeIcon.artwork(for: info))
             self.onLoadFinished?(false, paths)
         })
     }
@@ -288,7 +292,7 @@ final class PeekMiniPanel: NSPanel {
     private func primaryAction() {
         switch content {
         case .idle, .loading: break
-        case .failure(_, _, _, _, let retry):
+        case .failure(_, _, _, _, let retry, _, _):
             guard retry != nil else { return }
             onRetry?()
         case .media:
@@ -324,11 +328,18 @@ final class PeekMiniPanel: NSPanel {
         }
     }
 
+    private var focusedRevealURL: URL? {
+        switch content {
+        case .media: return infos[focused].revealURL
+        case .failure(_, _, _, _, _, let url, _): return url
+        case .loading, .idle: return nil
+        }
+    }
+
     @objc private func revealFocused() {
-        guard infos.indices.contains(focused) else { return }
-        let info = infos[focused]
+        guard let url = focusedRevealURL else { return }
         dismiss()
-        NSWorkspace.shared.revealFromPeek(info.url)
+        NSWorkspace.shared.revealInFinder(url)
     }
 
     private func togglePlayback() {
@@ -351,13 +362,13 @@ final class PeekMiniPanel: NSPanel {
         case .loading(let name, let meta):
             card.addSubview(stateBox(y: y, loading: true, title: "", message: ""))
             y += Metric.stateHeight
-            addInfo(y: y, name: name, meta: meta, buttons: false)
+            addInfo(y: y, name: name, meta: meta, showCopy: false)
             addKeys(y: y + Metric.infoHeight, keys: [("esc", "Close".localized)])
 
-        case .failure(let name, let meta, let title, let message, let retry):
-            card.addSubview(stateBox(y: y, loading: false, title: title, message: message))
+        case .failure(let name, let meta, let title, let message, let retry, _, let artwork):
+            card.addSubview(stateBox(y: y, loading: false, title: title, message: message, artwork: artwork))
             y += Metric.stateHeight
-            addInfo(y: y, name: name, meta: meta, buttons: false)
+            addInfo(y: y, name: name, meta: meta, showCopy: false)
             var keys: [(String, String)] = []
             if let retry { keys.append(("↵", retry)) }
             keys.append(("esc", "Close".localized))
@@ -368,7 +379,7 @@ final class PeekMiniPanel: NSPanel {
             guard let media = loaded[0] else {
                 card.addSubview(stateBox(y: y, loading: true, title: "", message: ""))
                 y += Metric.stateHeight
-                addInfo(y: y, name: info.filename, meta: Self.location(of: info), buttons: false)
+                addInfo(y: y, name: info.filename, meta: Self.location(of: info), showCopy: false)
                 addKeys(y: y + Metric.infoHeight, keys: [("esc", "Close".localized)])
                 break
             }
@@ -382,7 +393,7 @@ final class PeekMiniPanel: NSPanel {
                 attachPlayer(url: url, to: view, duration: info.duration)
             }
             y += height
-            addInfo(y: y, name: info.filename, meta: meta(for: info), buttons: true)
+            addInfo(y: y, name: info.filename, meta: meta(for: info), showCopy: true)
             let keys: [(String, String)] = info.kind == .video
                 ? [("space", ((player?.rate ?? 0) != 0 ? "Pause" : "Play").localized),
                    ("↵", "Open in Inspect".localized), ("esc", "Close".localized)]
@@ -392,7 +403,7 @@ final class PeekMiniPanel: NSPanel {
         case .media:
             y += addThumbnails(y: y)
             let (name, meta) = multiTitle()
-            addInfo(y: y, name: name, meta: meta, buttons: true)
+            addInfo(y: y, name: name, meta: meta, showCopy: true)
             addKeys(y: y + Metric.infoHeight, keys: [("↵", "Inspect all".localized),
                                                      ("← →", "Choose".localized),
                                                      ("esc", "Close".localized)])
@@ -468,7 +479,7 @@ final class PeekMiniPanel: NSPanel {
     // MARK: - Pieces
 
     /// `state` frame: 132 pt ink/0 plate with the loading bar or the failure note.
-    private func stateBox(y: CGFloat, loading: Bool, title: String, message: String) -> NSView {
+    private func stateBox(y: CGFloat, loading: Bool, title: String, message: String, artwork: NSImage? = nil) -> NSView {
         let box = MiniFlippedView(frame: NSRect(x: Metric.inset, y: y, width: Metric.row, height: Metric.stateHeight))
         box.wantsLayer = true
         box.layer?.cornerRadius = 8
@@ -498,11 +509,18 @@ final class PeekMiniPanel: NSPanel {
                                     font: .systemFont(ofSize: 12), color: PanelStyle.textSecondary,
                                     alignment: .center))
         } else {
-            let dot = NSView(frame: NSRect(x: (w - 6) / 2, y: 31.5, width: 6, height: 6))
-            dot.wantsLayer = true
-            dot.layer?.cornerRadius = 3
-            dot.layer?.backgroundColor = PanelStyle.failure.cgColor
-            box.addSubview(dot)
+            if let artwork {
+                let icon = NSImageView(frame: NSRect(x: (w - 32) / 2, y: 6, width: 32, height: 32))
+                icon.image = artwork
+                icon.imageScaling = .scaleProportionallyUpOrDown
+                box.addSubview(icon)
+            } else {
+                let dot = NSView(frame: NSRect(x: (w - 6) / 2, y: 31.5, width: 6, height: 6))
+                dot.wantsLayer = true
+                dot.layer?.cornerRadius = 3
+                dot.layer?.backgroundColor = PanelStyle.failure.cgColor
+                box.addSubview(dot)
+            }
             box.addSubview(MiniText(frame: NSRect(x: 0, y: 45.5, width: w, height: 15), text: title,
                                     font: .systemFont(ofSize: 12), color: PanelStyle.textPrimary,
                                     alignment: .center))
@@ -514,24 +532,24 @@ final class PeekMiniPanel: NSPanel {
     }
 
     /// `info` frame: name (13 medium) and mono meta, plus Copy / Reveal buttons.
-    private func addInfo(y: CGFloat, name: String, meta: String, buttons: Bool) {
+    private func addInfo(y: CGFloat, name: String, meta: String, showCopy: Bool) {
         let x = Metric.inset
-        let textWidth: CGFloat = buttons ? 216 : 280
+        let textWidth: CGFloat = showCopy ? 216 : (focusedRevealURL == nil ? 280 : 248)
         card.addSubview(MiniText(frame: NSRect(x: x + 8, y: y + 10, width: textWidth, height: 16), text: name,
                                  font: .systemFont(ofSize: 13, weight: .medium), color: PanelStyle.textPrimary))
         card.addSubview(MiniText(frame: NSRect(x: x + 8, y: y + 29, width: textWidth, height: 13), text: meta,
                                  font: PanelStyle.monoFont(ofSize: 10), color: PanelStyle.textTertiary))
-        guard buttons else { return }
-        let copy = PeekIconButton(symbol: "doc.on.doc", tooltip: "Copy".localized,
-                                  target: self, action: #selector(copyFocused))
-        copy.frame = NSRect(x: x + 228, y: y + 12, width: 28, height: 28)
-        card.addSubview(copy)
-        copyButton = copy
+        if showCopy {
+            let copy = PeekIconButton(symbol: "doc.on.doc", tooltip: "Copy".localized,
+                                      target: self, action: #selector(copyFocused))
+            copy.frame = NSRect(x: x + 228, y: y + 12, width: 28, height: 28)
+            card.addSubview(copy)
+            copyButton = copy
+        }
+        guard focusedRevealURL != nil else { return }
         let reveal = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
                                     target: self, action: #selector(revealFocused))
         reveal.frame = NSRect(x: x + 260, y: y + 12, width: 28, height: 28)
-        reveal.isEnabled = infos.indices.contains(focused) && infos[focused].isLocal
-        reveal.isHidden = !reveal.isEnabled
         card.addSubview(reveal)
     }
 
@@ -578,7 +596,7 @@ final class PeekMiniPanel: NSPanel {
             switch loaded[index] {
             case .image(let image, _): tile.image = image
             case .video(let url, _, _): tile.image = videoThumbnails[url]
-            default: tile.showsPlaceholder(failed: failed.contains(index))
+            default: tile.showsPlaceholder(failed: failed.contains(index), artwork: FileTypeIcon.artwork(for: infos[index]))
             }
             tile.selected = index == focused
             tile.onClick = { [weak self] in
@@ -851,12 +869,14 @@ private final class MiniMediaView: NSView {
         animationPlayer?.refreshVisibility()
     }
 
-    func showsPlaceholder(failed: Bool) {
-        let icon = NSImageView(frame: NSRect(x: (bounds.width - 16) / 2, y: (bounds.height - 16) / 2,
-                                             width: 16, height: 16))
-        icon.image = NSImage(systemSymbolName: failed ? "exclamationmark.triangle" : "photo",
+    func showsPlaceholder(failed: Bool, artwork: NSImage?) {
+        let size: CGFloat = artwork == nil ? 16 : min(48, bounds.width * 0.6)
+        let icon = NSImageView(frame: NSRect(x: (bounds.width - size) / 2, y: (bounds.height - size) / 2,
+                                             width: size, height: size))
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.image = artwork ?? NSImage(systemSymbolName: failed ? "exclamationmark.triangle" : "photo",
                              accessibilityDescription: nil)
-        icon.contentTintColor = failed ? PanelStyle.failure : Peek.text4
+        if artwork == nil { icon.contentTintColor = failed ? PanelStyle.failure : Peek.text4 }
         addSubview(icon)
     }
 

@@ -39,7 +39,7 @@
 ├── AGENTS.md                    # 自动化代理规则入口
 ├── agent.md                     # 指向 AGENTS.md 的兼容入口
 ├── CLAUDE.md                    # 工程硬约束
-└── run.sh / run / glance-cli-run.sh  # 保留原命令的轻量转发入口
+└── macos.sh / run / glance-cli-run.sh  # 保留原命令的轻量转发入口
 ```
 
 | 类别 | 入口 | 关联 |
@@ -54,7 +54,7 @@
 ### 目录与依赖契约
 
 1. 每个文件按职责进入上述分类。根目录只保留说明、规则、规范、配置和稳定启动入口；不要再新增根目录截图、视频、产品源码或设计原型。
-2. `clients/macos/Glance/` 整体保留 Xcode 工程内部相对布局。用户自行运行 `./run.sh` 或 `./clients/macos/Glance/build.sh`；构建输出为 `clients/macos/Glance.app`，可选 DMG 输出在 `clients/macos/dist/`。代理不得自行构建或操作 UI。
+2. `clients/macos/Glance/` 整体保留 Xcode 工程内部相对布局。用户自行运行 `./macos.sh`，开发包输出为 `clients/macos/Glance Dev.app`；`./macos.sh --release` 构建 `clients/macos/Glance.app` 并替换 `/Applications/Glance.app`，可选 DMG 输出在 `clients/macos/dist/`。代理不得自行构建或操作 UI。
 3. `server/GlanceService/` 的 `wrangler.toml`、`src/`、`site/`、`migrations/`、`test/` 相对关系不变。CI 的 CLI 工作目录为 `server/glance-cli/`，包名及发布 tag 仍为 `glance-cli`、`glance-cli-v*`。
 4. Worker CLI 代码在 `server/glance-cli/`，Widget 代码在 `server/widgets/<id>/`。根目录 `.venv/` 保留位置以避免破坏虚拟环境的绝对解释器路径；`./glance-cli-run.sh` 从新目录安装代码。本机 Widget 注册表中的旧绝对路径已单独迁移并备份，遗留缺失项见目录整理记录；其他机器需独立核对。
 5. 正式官网源为 `website/static/`：`src/pages`、`src/assets` 由 `build.py` 生成 `public/`；发布时工作目录为 `website/static/`，保留 `functions/` 中间件。`website/app/` 是另一套保留实现，不是此次生产发布入口。
@@ -253,7 +253,7 @@ Glance 是一款面向 macOS 的原生菜单栏效率工具应用（`LSUIElement
 
 1. **部署目标**：macOS 12.3+，架构支持 Apple Silicon (arm64) 与 Intel (x86_64)。
 2. **构建方式**：
-   - 自动化构建：`./clients/macos/Glance/build.sh [Debug|Release]`，默认 Debug 本地测试，产物生成 `clients/macos/Glance.app`。正式 Release 必须明确指定，并在用户验收通过后准备发布。
+   - 自动化构建：`./clients/macos/Glance/build.sh [Debug|Release]`，默认 Debug 本地测试，产物生成 `clients/macos/Glance Dev.app`。正式 Release 必须明确指定，并在用户验收通过后准备发布。
    - 工程维护：支持使用 `xcodegen` 读取 `clients/macos/Glance/project.yml` 重新生成 `Glance.xcodeproj`。
 3. **工程红线约束**：
    - 严格禁止在主线程执行同步 I/O、`semaphore.wait()` 或网络请求。

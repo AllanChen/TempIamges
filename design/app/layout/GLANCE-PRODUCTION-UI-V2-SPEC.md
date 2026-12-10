@@ -121,7 +121,7 @@
 6. 把 Base64 从 Alert 提升为独立窗口。
 7. 最后迁移 History、Preferences、Onboarding 和全部空态。
 
-每完成一个页面，都用 `./run.sh` 启动生产 App 验证。HTML 只负责锁定结构、层级和状态，不参与运行时构建。
+每完成一个页面，都用 `./macos.sh` 启动生产 App 验证。HTML 只负责锁定结构、层级和状态，不参与运行时构建。
 
 ## 本轮边界
 

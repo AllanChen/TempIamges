@@ -32,5 +32,8 @@ check("preserves actionable non-sensitive context", SupportDiagnostics.redact(ha
 '''
 with tempfile.TemporaryDirectory(prefix="glance-support-tests-") as directory:
     path = Path(directory) / "main.swift"
-    path.write_text("import Foundation\nenum SupportDiagnostics {\n" + redactor + tests)
+    path.write_text(
+        "import Foundation\nenum UserHome { static let path = NSHomeDirectory() }\n"
+        "enum SupportDiagnostics {\n" + redactor + tests
+    )
     subprocess.run(["swift", str(path)], check=True, timeout=90)

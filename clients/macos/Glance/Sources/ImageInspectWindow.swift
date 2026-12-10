@@ -1552,7 +1552,7 @@ final class ImageInspectWindow: NSWindow, NSWindowDelegate {
 
     @objc private func revealInFinderTapped() {
         guard let info = currentRevealInfo, info.isLocal else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([info.url])
+        NSWorkspace.shared.revealInFinder(info.url)
     }
 
     @objc private func pinTapped() {
@@ -3357,7 +3357,7 @@ final class ImageInspectWindow: NSWindow, NSWindowDelegate {
         case .other, .folder:
             closeForViewerHandoff()
             if info.isLocal {
-                NSWorkspace.shared.activateFileViewerSelecting([info.url])
+                NSWorkspace.shared.revealInFinder(info.url)
             } else {
                 NSWorkspace.shared.open(info.url)
             }

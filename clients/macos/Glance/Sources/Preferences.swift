@@ -207,9 +207,9 @@ class Preferences {
     private static let defaultCustomModifiers = Int(NSEvent.ModifierFlags([.control, .option]).rawValue)
     private static let defaultCustomKeyCode = 40   // kVK_ANSI_K
     #else
-    private static let defaultActivationMode = ActivationMode.optionK
-    private static let defaultCustomModifiers = 0
-    private static let defaultCustomKeyCode = 0
+    private static let defaultActivationMode: ActivationMode = ClientEnvironment.isDevelopmentApp ? .custom : .optionK
+    private static let defaultCustomModifiers = ClientEnvironment.isDevelopmentApp ? Int(NSEvent.ModifierFlags([.control, .option]).rawValue) : 0
+    private static let defaultCustomKeyCode = ClientEnvironment.isDevelopmentApp ? 40 : 0
     #endif
 
     private func registerDefaults() {
@@ -234,9 +234,9 @@ class Preferences {
         readClipboard = true
         loginURL = nil
         theme = .dark
-        activationMode = .optionK
-        customHotkeyModifiers = []
-        customHotkeyKeyCode = nil
+        activationMode = Self.defaultActivationMode
+        customHotkeyModifiers = NSEvent.ModifierFlags(rawValue: UInt(Self.defaultCustomModifiers))
+        customHotkeyKeyCode = Self.defaultCustomKeyCode == 0 ? nil : UInt16(Self.defaultCustomKeyCode)
         appLanguage = AppLanguage.systemDefault
     }
 }

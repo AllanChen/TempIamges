@@ -14,7 +14,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Default</string>
+			<string>$(GLANCE_HANDLER_RANK)</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.image</string>
@@ -26,7 +26,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Default</string>
+			<string>$(GLANCE_HANDLER_RANK)</string>
 			<key>LSItemContentTypes</key>
 			<array>
 				<string>public.movie</string>
@@ -61,10 +61,10 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.glance.app.auth</string>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).auth</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
-				<string>glance</string>
+				<string>$(GLANCE_URL_SCHEME)</string>
 			</array>
 		</dict>
 	</array>

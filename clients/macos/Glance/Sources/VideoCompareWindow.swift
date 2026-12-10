@@ -358,6 +358,11 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
         if mode == .compare, let pair = compareIndices { return [pair.0, pair.1] }
         return infos.indices.contains(focusedIndex) ? [focusedIndex] : []
     }
+    private var currentRevealURL: URL? {
+        guard let index = activeIndices[safe: mode == .compare ? activeCompareSlot : 0] else { return nil }
+        return infos[index].revealURL
+    }
+
     private var activeVideoFrame: NSRect { viewports.reduce(.zero) { $0.union($1.frame) } }
 
     private func layoutContent() {
@@ -670,7 +675,7 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
         focusButton.isActive = mode == .focus
         compareButton.isActive = mode == .compare
         infoButton.isActive = infoVisible
-        revealButton.isEnabled = activeIndices.contains { infos[$0].isLocal }
+        revealButton.isEnabled = currentRevealURL != nil
         filmstrip.isHidden = !showsVideoFilmstrip
         filmstrip.configure(infos: infos, selectedIndex: focusedIndex,
                             compareIndices: mode == .compare ? compareIndices : nil,
@@ -885,7 +890,11 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
     @objc private func closeTapped() { close() }
     @objc private func minimizeTapped() { miniaturize(nil) }
     @objc private func zoomTapped() { zoom(nil) }
-    @objc private func revealTapped() { for index in activeIndices where infos[index].isLocal { NSWorkspace.shared.activateFileViewerSelecting([infos[index].url]); break } }
+    @objc private func revealTapped() {
+        guard let url = currentRevealURL else { return }
+        NSWorkspace.shared.revealInFinder(url)
+    }
+
     @objc private func pinTapped() {
         isPinned.toggle()
         pinButton.isActive = isPinned
@@ -1124,8 +1133,7 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
         entries.append(.separator())
         entries.append(ActionMenuEntry(title: "Replay".localized,
                                        action: { [weak self] in self?.replayTapped() }))
-        let canReveal = activeIndices.contains { infos[$0].isLocal }
-        entries.append(ActionMenuEntry(title: "Reveal in Finder".localized, enabled: canReveal,
+        entries.append(ActionMenuEntry(title: "Reveal in Finder".localized, enabled: currentRevealURL != nil,
                                        action: { [weak self] in self?.revealTapped() }))
         entries.append(ActionMenuEntry(title: (isPinned ? "Unpin" : "Pin on Top").localized,
                                        action: { [weak self] in self?.pinTapped() }))
@@ -1410,6 +1418,7 @@ final class VideoCompareWindow: NSWindow, NSWindowDelegate {
         return true
     }
     private func updateVideoCompareDimming() {
+        revealButton.isEnabled = currentRevealURL != nil
         guard mode == .compare else {
             viewports.forEach { $0.setCompareDimmed(false) }
             return

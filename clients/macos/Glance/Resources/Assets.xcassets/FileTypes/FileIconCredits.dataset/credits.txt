@@ -1,0 +1,4 @@
+File type artwork from vscode-icons by the vscode-icons contributors.
+https://github.com/vscode-icons/vscode-icons/tree/b23afb8a53fd636e8677eb912fdcde11e6499f6c/icons
+Original SVGs used without modification: word, excel, powerpoint, photoshop, ai, sketch, blender, affinitydesigner, affinityphoto, affinitypublisher, onenote, audio, zip, font, epub, package, csv.
+The upstream icon collection uses CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/). Branded artwork is subject to its respective copyright and trademarks.

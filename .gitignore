@@ -24,6 +24,7 @@ Package.resolved
 
 # Built app bundle (build.sh writes this under clients/macos)
 /clients/macos/Glance.app/
+/clients/macos/Glance Dev.app/
 
 # Debug build output
 clients/macos/Glance/debug/

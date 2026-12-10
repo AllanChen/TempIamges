@@ -18,7 +18,7 @@ enum FileTypeIcon {
         let fontWeight: NSFont.Weight
     }
 
-    static func style(for info: MediaInfo) -> Style {
+    private static func badgeStyle(for info: MediaInfo) -> Style {
         // Muted palette — each colour is the original vivid hue lerped 35%
         // toward neutral grey (0.5, 0.5, 0.5). Keeps the hue recognisable
         // but takes the heat out of the saturation.
@@ -67,7 +67,9 @@ enum FileTypeIcon {
                 fontWeight: .heavy
             )
         case .other:
-            return otherStyle(ext: ext)
+            // Search placeholders and a missing catalog resource use a neutral badge.
+            return Style(backgroundColor: .darkGray, symbol: "FILE", symbolColor: .white,
+                         fontFraction: 0.22, fontWeight: .bold)
         case .folder:
             return Style(
                 backgroundColor: NSColor(red: 0.40, green: 0.55, blue: 0.72, alpha: 1),
@@ -152,18 +154,6 @@ enum FileTypeIcon {
         }
     }
 
-    /// "Other" (non-previewable) files — neutral grey card with the file
-    /// extension text. The whole tile click reveals the file in Finder.
-    private static func otherStyle(ext: String) -> Style {
-        return Style(
-            backgroundColor: NSColor(red: 0.46, green: 0.48, blue: 0.52, alpha: 1),
-            symbol: badgeText(forExt: ext, fallback: "FILE"),
-            symbolColor: .white,
-            fontFraction: fontFraction(forBadge: ext, fallback: "FILE"),
-            fontWeight: .bold
-        )
-    }
-
     /// Uppercased extension trimmed to 4 chars, or a fallback if missing.
     private static func badgeText(forExt ext: String, fallback: String) -> String {
         let upper = ext.uppercased()
@@ -182,11 +172,22 @@ enum FileTypeIcon {
         }
     }
 
+    static func artwork(for info: MediaInfo) -> NSImage? {
+        guard !info.isFolder, info.kind != .webPage, info.searchToken == nil else { return nil }
+        let ext = info.url.pathExtension.lowercased()
+        if let name = FileFormatArtwork.byExtension[ext] {
+            return NSImage(named: name)
+        }
+        return info.isOther ? NSImage(named: "FileGlance") : nil
+    }
+
     /// Render the icon at `size`. Returned image draws a rounded-square badge
     /// (~78% of the canvas) centred on a transparent background, so the tile
     /// background shows through the corners.
     static func makeImage(for info: MediaInfo, size: CGSize) -> NSImage {
-        let style = style(for: info)
+        if let applicationIcon = info.applicationIcon { return applicationIcon }
+        if let artwork = artwork(for: info) { return artwork }
+        let style = badgeStyle(for: info)
         let img = NSImage(size: size)
         img.lockFocus()
         defer { img.unlockFocus() }

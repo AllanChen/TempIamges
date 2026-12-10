@@ -1,7 +1,6 @@
 import AppKit
 import AVKit
 import AVFoundation
-import WebKit
 
 class PreviewPanel: NSPanel {
     var onInspectImages: (([MediaInfo], [LoadedMedia?], Int) -> Void)?
@@ -165,7 +164,9 @@ class PreviewPanel: NSPanel {
     private weak var splitContentView: NSView?
     private weak var splitSidebarContainer: NSView?
     private var splitSidebarItems: [SplitSidebarItem] = []
-    private weak var contentWebView: WKWebView?
+    private weak var selectedDocumentView: FileContentView?
+    // Preserve unsaved text when navigating between results in this panel.
+    private var editedDocuments: [URL: FileContentView] = [:]
     private weak var splitterView: NSView?
     /// Identity toolbar pinned above the split-view content area, plus its
     /// child labels. Mirrors ContentViewerWindow's chrome.
@@ -421,6 +422,7 @@ class PreviewPanel: NSPanel {
                 tile.setLoaded(m)
                 if index < currentInfos.count {
                     var updatedInfo = currentInfos[index]
+                    updatedInfo.applicationIcon = m.info.applicationIcon
                     updatedInfo.dimensions = m.naturalSize
                     currentInfos[index] = updatedInfo
                     tile.updateInfo(updatedInfo)
@@ -436,6 +438,7 @@ class PreviewPanel: NSPanel {
             guard currentInfos.indices.contains(index) else { return }
             if let media {
                 loadedMediaByIndex[index] = media
+                currentInfos[index].applicationIcon = media.info.applicationIcon
                 currentInfos[index].dimensions = media.info.dimensions
                 currentInfos[index].fileSize = media.info.fileSize
                 if tiles.indices.contains(index) {
@@ -455,11 +458,14 @@ class PreviewPanel: NSPanel {
                 updatedInfo.dimensions = m.info.dimensions
                 updatedInfo.fileSize = m.info.fileSize
                 updatedInfo.duration = m.info.duration
+                updatedInfo.applicationIcon = m.info.applicationIcon
                 currentInfos[index] = updatedInfo
                 if currentMode == .splitView, index < splitSidebarItems.count {
                     splitSidebarItems[index].updateInfo(currentInfos[index])
                     if case .image(let img, _) = m {
                         splitSidebarItems[index].setThumbnail(img)
+                    } else if let icon = m.info.applicationIcon {
+                        splitSidebarItems[index].setThumbnail(icon)
                     }
                 }
                 if index == selectedIndex, let contentTile = tiles.first {
@@ -556,14 +562,17 @@ class PreviewPanel: NSPanel {
     /// Always hide, regardless of pinned state.
     private func forceHidePanel(dismissContent: Bool = true) {
         stopFollowingContentPanel()
+        let closingContent = contentView
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.18
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
             self.animator().alphaValue = 0
         }, completionHandler: { [weak self] in
-            self?.isPinned = false
-            self?.orderOut(nil)
-            self?.teardownTiles()
+            // A new selection may already have replaced the fading preview.
+            guard let self, self.contentView === closingContent else { return }
+            self.isPinned = false
+            self.orderOut(nil)
+            self.teardownTiles()
             if dismissContent {
                 ContentPanel.shared.dismiss()
             }
@@ -616,10 +625,9 @@ class PreviewPanel: NSPanel {
         view.layer?.backgroundColor = NSColor.clear.cgColor
         view.autoresizingMask = [.width, .height]
 
-        let tile = MediaTileView(info: info, style: .singleCard, frame: view.bounds)
+        let tile = MediaTileView(info: info, style: .singleCard, frame: view.bounds, showsRevealButton: true)
         tile.autoresizingMask = [.width, .height]
         tile.showsCloseButton = true
-        tile.showsRevealButton = true
         tile.onClose = { [weak self] in self?.closePanel() }
         tile.onOpenExternally = { [weak self] in self?.closePanel() }
         let infoURL = info.url
@@ -730,8 +738,7 @@ class PreviewPanel: NSPanel {
         splitToolbarSubtitle = subtitleLbl
 
         let folderBtn = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
-                                       target: self, action: #selector(splitFolderTapped))
-        folderBtn.acceptsFirstClick = false
+                                       target: self, action: #selector(revealSelectedFile))
         folderBtn.autoresizingMask = [.minXMargin]
         toolbar.addSubview(folderBtn)
         splitFolderBtn = folderBtn
@@ -792,7 +799,9 @@ class PreviewPanel: NSPanel {
             let x = padding + CGFloat(column) * (tileWidth + gap)
             let y = height - padding - CGFloat(row + 1) * tileHeight - CGFloat(row) * gap
             let tile = MediaTileView(info: info, style: .masonry,
-                                     frame: NSRect(x: x, y: y, width: tileWidth, height: tileHeight))
+                                     frame: NSRect(x: x, y: y, width: tileWidth, height: tileHeight),
+                                     showsRevealButton: true)
+            tile.onOpenExternally = { [weak self] in self?.closePanel() }
             tile.onTileTap = { [weak self] in
                 guard let self else { return }
                 let loaded = self.currentInfos.indices.map { self.loadedMediaByIndex[$0] }
@@ -848,29 +857,29 @@ class PreviewPanel: NSPanel {
     }
 
     private func selectSplitItem(at index: Int) {
-        guard index < currentInfos.count else { return }
+        guard currentInfos.indices.contains(index), let body = splitContentBody,
+              let pane = splitContentView else { return }
+        if selectedIndex == index && !body.subviews.isEmpty { return }
+        if let document = selectedDocumentView, currentInfos.indices.contains(selectedIndex) {
+            let url = currentInfos[selectedIndex].url
+            editedDocuments[url] = document.isDirty ? document : nil
+        }
         selectedIndex = index
-
         for (i, item) in splitSidebarItems.enumerated() {
             item.isSelected = (i == index)
         }
-
-        guard let body = splitContentBody else { return }
-
-        for subview in body.subviews {
-            subview.removeFromSuperview()
-        }
+        for tile in tiles { tile.teardown() }
         tiles.removeAll()
-        contentWebView = nil
+        body.subviews.forEach { $0.removeFromSuperview() }
+        selectedDocumentView = nil
 
         let info = currentInfos[index]
+        splitToolbar?.isHidden = info.opensInViewer
+        let toolbarHeight = info.opensInViewer ? 0 : splitToolbarHeight
+        body.frame = NSRect(x: 0, y: 0, width: pane.bounds.width,
+                            height: max(0, pane.bounds.height - toolbarHeight))
+        if !info.opensInViewer { updateSplitToolbar(for: info) }
         loadContent(for: info, into: body)
-
-        updateSplitToolbar(for: info)
-
-        if ContentPanel.shared.isVisible {
-            ContentPanel.shared.load(info: info)
-        }
 
         if let docView = splitSidebarDocView,
            index < splitSidebarItems.count {
@@ -885,7 +894,7 @@ class PreviewPanel: NSPanel {
         splitToolbarSubtitle?.stringValue = ContentViewerWindow.subtitleString(for: info.url)
         splitToolbarSubtitle?.toolTip = info.isLocal ? info.url.path : info.url.absoluteString
         // The folder button only makes sense for files that exist on disk.
-        splitFolderBtn?.isHidden = !info.isLocal
+        splitFolderBtn?.isHidden = info.revealURL == nil
         layoutSplitToolbar()
     }
 
@@ -925,12 +934,12 @@ class PreviewPanel: NSPanel {
         splitToolbarSubtitle?.frame = NSRect(x: leftMargin, y: titleY - 3 - 14, width: identityWidth, height: 14)
     }
 
-    @objc private func splitFolderTapped() {
+    @objc private func revealSelectedFile() {
         guard selectedIndex >= 0, selectedIndex < currentInfos.count else { return }
         let info = currentInfos[selectedIndex]
-        guard info.isLocal else { return }
+        guard let url = info.revealURL else { return }
         closePanel()
-        NSWorkspace.shared.revealFromPeek(info.url)
+        NSWorkspace.shared.revealInFinder(url)
     }
 
     @objc private func splitCompareTapped() {
@@ -963,29 +972,13 @@ class PreviewPanel: NSPanel {
             }
 
         case .markdown, .text, .pdf, .webPage:
-            let config = WKWebViewConfiguration()
-            PanelStyle.styleWebScrollbars(in: config)
-            let webView = WKWebView(frame: container.bounds, configuration: config)
-            webView.autoresizingMask = [.width, .height]
-            container.addSubview(webView)
-            contentWebView = webView
-
-            switch info.kind {
-            case .markdown:
-                renderMarkdownView(url: info.url, webView: webView)
-            case .text:
-                renderHighlightedCode(url: info.url, webView: webView)
-            case .pdf:
-                if info.url.isFileURL {
-                    webView.loadFileURL(info.url, allowingReadAccessTo: info.url.deletingLastPathComponent())
-                } else {
-                    webView.load(URLRequest(url: info.url))
-                }
-            case .webPage:
-                webView.load(URLRequest(url: info.url))
-            default:
-                break
-            }
+            let draft = editedDocuments.removeValue(forKey: info.url)
+            let document = draft ?? FileContentView(embedded: true)
+            document.frame = container.bounds
+            document.autoresizingMask = [.width, .height]
+            container.addSubview(document)
+            selectedDocumentView = document
+            if draft == nil { document.load(info: info) }
 
         default:
             let tile = MediaTileView(info: info, style: .singleCard, frame: container.bounds)
@@ -994,27 +987,7 @@ class PreviewPanel: NSPanel {
             tile.onOpenExternally = { [weak self] in self?.closePanel() }
             container.addSubview(tile)
             tiles = [tile]
-        }
-    }
-
-    private func renderMarkdownView(url: URL, webView: WKWebView) {
-        Task.detached { [weak webView] in
-            let raw = await ContentViewerWindow.fetchTextContent(from: url)
-            let html = ContentViewerWindow.wrapMarkdownInHTML(raw)
-            await MainActor.run {
-                webView?.loadHTMLString(html, baseURL: url)
-            }
-        }
-    }
-
-    private func renderHighlightedCode(url: URL, webView: WKWebView) {
-        Task.detached { [weak webView] in
-            let raw = await ContentViewerWindow.fetchTextContent(from: url)
-            let lang = ContentViewerWindow.languageIdentifier(for: url)
-            let html = ContentViewerWindow.wrapCodeInHTML(raw, language: lang)
-            await MainActor.run {
-                webView?.loadHTMLString(html, baseURL: url)
-            }
+            if let media = loadedMediaByIndex[selectedIndex] { tile.setLoaded(media) }
         }
     }
 
@@ -1118,6 +1091,14 @@ class PreviewPanel: NSPanel {
         bar.addSubview(titleLbl)
         singleHeaderTitle = titleLbl
 
+        if currentMode == .contentOnly, currentInfos.first?.revealURL != nil {
+            let reveal = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
+                                        target: self, action: #selector(revealSelectedFile))
+            reveal.frame.origin = NSPoint(x: width - PanelStyle.Space.m - Peek.iconButtonSide,
+                                          y: (barHeight - Peek.iconButtonSide) / 2)
+            reveal.autoresizingMask = [.minXMargin]
+            bar.addSubview(reveal)
+        }
         return bar
     }
 
@@ -1581,7 +1562,9 @@ class PreviewPanel: NSPanel {
         splitToolbarTitle = nil
         splitToolbarSubtitle = nil
         splitFolderBtn = nil
-        contentWebView = nil
+        selectedDocumentView?.stopWebMedia()
+        selectedDocumentView = nil
+        editedDocuments.removeAll()
         splitSidebarItems.removeAll()
         bottomFilenameLabel = nil
         bottomDimsLabel = nil
@@ -2063,7 +2046,8 @@ final class PeekMessageView: NSView {
     private let titleLabel = Peek.label("", font: PanelStyle.inspectFont(ofSize: 13),
                                         color: PanelStyle.textPrimary)
     private let bodyLabel = NSTextField(wrappingLabelWithString: "")
-    private var mark: Mark = .dot
+    private let searchGlyph = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
+        .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular))
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -2071,10 +2055,7 @@ final class PeekMessageView: NSView {
         dot.layer?.cornerRadius = 3
         dot.layer?.backgroundColor = PanelStyle.resolvedCG(PanelStyle.failure)
         addSubview(dot)
-        glyph.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular))
-        glyph.contentTintColor = PanelStyle.textSecondary
-        glyph.imageScaling = .scaleNone
+        glyph.imageScaling = .scaleProportionallyUpOrDown
         addSubview(glyph)
         titleLabel.alignment = .center
         titleLabel.lineBreakMode = .byTruncatingMiddle
@@ -2095,10 +2076,11 @@ final class PeekMessageView: NSView {
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    func configure(mark: Mark, title: String, body: String?) {
-        self.mark = mark
-        dot.isHidden = mark != .dot
-        glyph.isHidden = mark != .search
+    func configure(mark: Mark, title: String, body: String?, artwork: NSImage? = nil) {
+        dot.isHidden = mark != .dot || artwork != nil
+        glyph.isHidden = !dot.isHidden
+        glyph.image = artwork ?? searchGlyph
+        glyph.contentTintColor = artwork == nil ? PanelStyle.textSecondary : nil
         titleLabel.stringValue = title
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
@@ -2117,7 +2099,7 @@ final class PeekMessageView: NSView {
 
     override func layout() {
         super.layout()
-        let markH: CGFloat = mark == .dot ? 6 : 20
+        let markH: CGFloat = dot.isHidden ? 20 : 6
         let textW = min(352, max(0, bounds.width - 62))
         var bodyH: CGFloat = 0
         if !bodyLabel.isHidden {
@@ -2201,22 +2183,12 @@ final class MediaTileView: NSView {
     var showsCloseButton = false {
         didSet { refreshFooterControls() }
     }
-    /// Reveal-in-Finder for local media on the standalone Peek card (the
-    /// split view already offers it in its toolbar).
-    var showsRevealButton = false {
-        didSet { refreshFooterControls() }
-    }
-
     private var openableIconView: NSImageView?
     /// Type-specific SF Symbol shown behind the spinner while the tile is
     /// still loading. Hidden once `setLoaded` runs.
     private var placeholderIconView: NSImageView?
-    /// "Reveal in Finder" control shown on local markdown / text / folder
-    /// tiles — gives the user a one-click jump to the file's folder without
-    /// triggering the tile's openable-viewer click.
-    private var locateBtn: NSButton?
 
-    init(info: MediaInfo, style: Style, frame: NSRect) {
+    init(info: MediaInfo, style: Style, frame: NSRect, showsRevealButton: Bool = false) {
         self.info = info
         self.style = style
         super.init(frame: frame)
@@ -2342,7 +2314,12 @@ final class MediaTileView: NSView {
             setDownloadState(.idle)
         }
 
-        installLocateButtonIfNeeded(for: info)
+        if showsRevealButton, info.revealURL != nil {
+            let button = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
+                                        target: self, action: #selector(locateTapped))
+            controlHost.addSubview(button)
+            revealBtn = button
+        }
         refreshFooterControls()
 
         relayoutChildren()
@@ -2363,24 +2340,10 @@ final class MediaTileView: NSView {
         return host.isEmpty ? info.url.absoluteString : host + info.url.path
     }
 
-    /// For local markdown / text files (the tile-clicks-into-viewer kinds),
-    /// add a folder control. Clicking it jumps to Finder with the file
-    /// pre-selected, instead of opening the in-app viewer.
-    private func installLocateButtonIfNeeded(for info: MediaInfo) {
-        guard info.isLocal,
-              info.kind == .markdown || info.kind == .text || info.kind == .folder else { return }
-
-        let btn = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
-                                 target: self, action: #selector(locateTapped))
-        btn.acceptsFirstClick = false
-        controlHost.addSubview(btn)
-        locateBtn = btn
-    }
-
     @objc private func locateTapped() {
-        let url = info.url
+        guard let url = info.revealURL else { return }
         onOpenExternally?()
-        NSWorkspace.shared.revealFromPeek(url)
+        NSWorkspace.shared.revealInFinder(url)
     }
 
     /// Footer actions from `16 · Peek / Image`: reveal for local media,
@@ -2402,15 +2365,6 @@ final class MediaTileView: NSView {
             inspectBtn = btn
         }
         inspectBtn?.isHidden = !tapOpensInspect
-
-        let revealsMedia = showsRevealButton && info.isLocal && (info.kind == .image || info.kind == .video)
-        if revealsMedia, revealBtn == nil {
-            let btn = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
-                                     target: self, action: #selector(locateTapped))
-            footer.addSubview(btn)
-            revealBtn = btn
-        }
-        revealBtn?.isHidden = !revealsMedia
 
         if showsCloseButton, closeBtn == nil {
             let btn = PeekIconButton(symbol: "xmark", tooltip: "Close".localized,
@@ -2457,13 +2411,14 @@ final class MediaTileView: NSView {
             // rather than opening it. Tile body click is the "open" path.
             if let url = downloadedFileURL {
                 onOpenExternally?()
-                NSWorkspace.shared.revealFromPeek(url)
+                NSWorkspace.shared.revealInFinder(url)
             }
         }
     }
 
     func setDownloadState(_ state: DownloadState, fileURL: URL? = nil) {
         downloadState = state
+        downloadBtn?.acceptsFirstClick = state == .downloaded
         downloadedFileURL = fileURL
         switch state {
         case .idle:
@@ -2578,7 +2533,6 @@ final class MediaTileView: NSView {
             place(inspectBtn, width: inspectBtn.fittingWidth, height: 27)
         }
         place(revealBtn, width: side, height: side)
-        place(locateBtn, width: side, height: side)
         if let downloadBtn, !downloadBtn.isHidden {
             place(downloadBtn, width: side, height: side)
         } else if !downloadLoadingIndicator.isHidden {
@@ -2616,7 +2570,7 @@ final class MediaTileView: NSView {
         let side = Peek.iconButtonSide
         let x = mediaFrame.maxX - side - 6
         let y = mediaFrame.minY + 6
-        let buttons: [NSButton?] = [downloadBtn, locateBtn]
+        let buttons: [NSButton?] = [downloadBtn, revealBtn]
         for button in buttons {
             button?.frame = NSRect(x: x, y: y, width: side, height: side)
         }
@@ -2713,17 +2667,17 @@ final class MediaTileView: NSView {
                 dimsLabel?.isHidden = true
             }
         } else {
-            // Normal media load failure.
+            let artwork = FileTypeIcon.artwork(for: info)
             filenameLabel?.isHidden = false
             dimsLabel?.isHidden = false
             if style == .masonry {
-                messageView.configure(mark: .dot, title: "Failed to load".localized, body: nil)
+                messageView.configure(mark: .dot, title: "Failed to load".localized, body: nil, artwork: artwork)
                 dimsLabel?.stringValue = message ?? "Failed to load".localized
                 dimsLabel?.textColor = PanelStyle.failure
                 pathLabel?.stringValue = info.url.path
                 pathLabel?.isHidden = false
             } else {
-                messageView.configure(mark: .dot, title: "Failed to load".localized, body: message)
+                messageView.configure(mark: .dot, title: "Failed to load".localized, body: message, artwork: artwork)
             }
         }
         dimsLabel?.toolTip = dimsLabel?.stringValue
@@ -2781,6 +2735,7 @@ final class MediaTileView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        guard info.searchToken == nil else { return }
         switch info.kind {
         case .image, .webPage, .markdown, .text, .pdf:
             onTileTap?()
@@ -2789,7 +2744,8 @@ final class MediaTileView: NSView {
                 if info.url.pathExtension.lowercased() == "app" {
                     NSWorkspace.shared.open(info.url)
                 } else {
-                    NSWorkspace.shared.activateFileViewerSelecting([info.url])
+                    locateTapped()
+                    return
                 }
             } else {
                 NSWorkspace.shared.open(info.url)

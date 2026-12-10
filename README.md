@@ -71,7 +71,7 @@ PDF、网页 URL，以及常见 Office 文档、设计稿、音频、压缩包�
 构建 Release 版本：
 
 ```bash
-./clients/macos/Glance/build.sh
+./clients/macos/Glance/build.sh Release
 ```
 
 构建完成后，脚本会把应用复制到 macOS 客户端目录：
@@ -83,10 +83,14 @@ PDF、网页 URL，以及常见 Office 文档、设计稿、音频、压缩包�
 重新构建、启动应用并跟踪日志（仅启动已有产物可用 `./run`）：
 
 ```bash
-./run.sh
+./macos.sh
 ```
 
-构建 Debug 版本：
+要构建 Release 并安装到本机的 `/Applications/Glance.app`，运行 `./macos.sh --release`。
+
+开发版位于 `clients/macos/Glance Dev.app`，菜单栏带有 **DEV** 标记，默认快捷键为 **⌃⌥K**。首次使用时，按系统提示单独授权 Glance Dev。
+
+仅构建 Debug 版本：
 
 ```bash
 ./clients/macos/Glance/build.sh Debug

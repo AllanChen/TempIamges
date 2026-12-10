@@ -129,8 +129,9 @@ class StatusBarController: NSObject, NSMenuDelegate {
     /// carried by shape, never by colour.
     private func updateMenuBarIcon() {
         guard let button = statusItem.button else { return }
-        button.attributedTitle = NSAttributedString(string: "")
-        button.imagePosition = .imageOnly
+        button.title = ClientEnvironment.isDevelopmentApp ? "DEV" : ""
+        button.imagePosition = ClientEnvironment.isDevelopmentApp ? .imageLeading : .imageOnly
+        button.toolTip = ClientEnvironment.appName
         button.contentTintColor = nil
 
         let peekOff = !Preferences.shared.peekEnabled

@@ -130,6 +130,40 @@ enum DetectedPath {
     }
 }
 
+/// File artwork shipped in Assets.xcassets/FileTypes. Detection and icon lookup
+/// share this list so bare names and remote files work without a registered app.
+enum FileFormatArtwork {
+    static let byExtension: [String: String] = {
+        let groups: [(String, [String])] = [
+            ("FileWord", ["doc", "docx", "docm", "dot", "dotx", "dotm"]),
+            ("FileExcel", ["xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "xltm"]),
+            ("FilePowerPoint", ["ppt", "pptx", "pptm", "pps", "ppsx", "potx"]),
+            ("FileOneNote", ["one", "onepkg"]),
+            ("FilePhotoshop", ["psd", "psb"]),
+            ("FileIllustrator", ["ai", "ait"]),
+            ("FileInDesign", ["indd", "indt", "idml"]),
+            ("FileXD", ["xd"]),
+            ("FileFigma", ["fig"]),
+            ("FileSketch", ["sketch"]),
+            ("FileBlender", ["blend", "blend1"]),
+            ("FileAffinityDesigner", ["afdesign"]),
+            ("FileAffinityPhoto", ["afphoto"]),
+            ("FileAffinityPublisher", ["afpub"]),
+            ("FileDocument", ["pages", "odt", "rtf"]),
+            ("FilePresentation", ["key", "odp"]),
+            ("FileTable", ["numbers", "ods", "csv", "tsv"]),
+            ("FileAudio", ["mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "aiff"]),
+            ("FileArchive", ["zip", "tar", "gz", "tgz", "bz2", "7z", "rar", "xz"]),
+            ("FileBook", ["epub", "mobi"]),
+            ("FileFont", ["ttf", "otf", "woff", "woff2"]),
+            ("FileInstaller", ["dmg", "iso", "exe", "app", "deb", "rpm", "pkg", "msi", "appimage"])
+        ]
+        return Dictionary(uniqueKeysWithValues: groups.flatMap { name, extensions in
+            extensions.map { ($0, name) }
+        })
+    }()
+}
+
 class PathDetector {
     private let imageExtensions = ImageFormatSupport.extensions
     private let videoExtensions: Set<String> = [
@@ -163,25 +197,8 @@ class PathDetector {
     /// PDF — previewable in WKWebView (macOS renders PDFs natively).
     private let pdfExtensions: Set<String> = ["pdf"]
 
-    /// Known file types we can't preview inline. Detection makes them
-    /// surface as a generic icon tile; the click action reveals them in
-    /// Finder (or opens the URL in the browser for remote ones).
-    private let otherExtensions: Set<String> = [
-        // Documents (PDFs handled separately so they preview inline)
-        "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-        "pages", "numbers", "key", "odt", "ods", "odp", "rtf",
-        "epub", "mobi",
-        // Design project formats that aren't directly image-decodable
-        "sketch", "fig", "xd", "indd", "afdesign",
-        // Audio
-        "mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "aiff",
-        // Archives / disk images
-        "zip", "tar", "gz", "tgz", "bz2", "7z", "rar", "dmg", "iso",
-        // Binaries / installers
-        "exe", "app", "deb", "rpm", "pkg", "msi", "appimage",
-        // Fonts
-        "ttf", "otf", "woff", "woff2",
-    ]
+    // Image, text and other previewable kinds take priority during classification.
+    private let otherExtensions = Set(FileFormatArtwork.byExtension.keys)
     private var localSupportedExtensions: Set<String> {
         imageExtensions
             .union(videoExtensions)
@@ -343,6 +360,25 @@ class PathDetector {
         guard !trimmed.isEmpty else { return [] }
 
         Logger.info("PathDetector: scanning text='\(Logger.redact(truncate(trimmed)))'")
+
+        // A fully selected existing file can be identified even if its format
+        // is unknown. Keep guesses from arbitrary prose on the stricter path.
+        if !trimmed.contains("\n"), !supportsExtension((trimmed as NSString).pathExtension) {
+            let exact: [URL]
+            if trimmed.hasPrefix("file://"), let url = URL(string: trimmed), url.isFileURL {
+                exact = [url]
+            } else if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
+                exact = [URL(fileURLWithPath: UserHome.expandingTilde(trimmed))]
+            } else if !trimmed.contains("/") {
+                exact = contextDirectories.map { $0.appendingPathComponent(trimmed) }
+            } else {
+                exact = []
+            }
+            let files = Self.orderedUnique(exact).filter { url in
+                (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+            }
+            if !files.isEmpty { return files.map { localKind(for: $0.path) } }
+        }
 
         func hasConcrete(_ paths: [DetectedPath]) -> Bool { paths.contains { $0.url != nil } }
         var results = collectAll(in: joiningWrappedMediaURLs(trimmed))

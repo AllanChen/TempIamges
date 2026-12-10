@@ -5,83 +5,15 @@ import Highlightr
 /// Content window docked beside PreviewPanel. Layout follows Figma
 /// `18 · Content Viewer / Markdown`: a 44 pt titlebar (traffic lights, centred
 /// title, action segments + icons), the body, and a 32 pt status bar.
-final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKNavigationDelegate {
+final class ContentPanel: NSWindow {
     static let shared = ContentPanel()
 
-    private let webView: WKWebView
-    private let textView: NSTextView
-    private let textScroll: NSScrollView
-    private let imageView: ImageFillView
-    private let titlebar = ContentTitlebarView()
-    private let actionGroup = ContentSegmentGroup()
-    private let saveButton = ContentSegmentButton(text: "Save".localized)
-    private var findButton = NSButton()     // toggles the find bar
-    private let gitDiffButton = ContentSegmentButton(text: "Diff".localized)
-    private var locateButton = NSButton()   // Reveal in Finder, local-only
-    private let statusBar = ContentStatusBar()  // path · kind · size · modified
-    private let addressBar = NSTextField()
-
-    private lazy var webFindBar = ContentFindBar(target: self,
-                                                 previous: #selector(webFindPrev(_:)),
-                                                 next: #selector(webFindNext(_:)),
-                                                 done: #selector(hideWebFindBar))
-    private var webFindField: NSTextField { webFindBar.field }
-    private var webFindCountLabel: NSTextField { webFindBar.countLabel }
-    private var webFindMatchCount = 0
-    private var webFindCurrentIndex = -1
-
-    private enum Kind { case webpage, markdown, text, pdf, image }
-    private var kind: Kind = .webpage
-    private var currentURL: URL?
-    private var currentMediaInfo: MediaInfo?
-    private var currentGitContext: GitDiffService.Context?
-    private var gitDiffLookupID = UUID()
-    private var gitDiffWindows: [GitDiffWindow] = []
-    /// True once the editable text view has unsaved user edits.
-    private var isDirty: Bool = false
-
-    private weak var loadingOverlay: NSView?
-    private weak var loadingIndicator: FocusSweepLoadingView?
-    private weak var loadFailedView: LoadFailedAnimationView?
-
+    private let fileView = FileContentView()
     private(set) var hasBeenManuallyMoved: Bool = false
     private var escapeLocalMonitor: Any?
     private var escapeGlobalMonitor: Any?
-    private var zoomMonitor: Any?
-
-    private var currentZoomLevel: CGFloat = 1.0
-    private let minZoomLevel: CGFloat = 0.25
-    private let maxZoomLevel: CGFloat = 5.0
-    private let zoomStep: CGFloat = 1.1
-
 
     private init() {
-        let config = WKWebViewConfiguration()
-        PanelStyle.styleWebScrollbars(in: config)
-        let findScript = WKUserScript(
-            source: ContentViewerWindow.findHelperJS,
-            injectionTime: .atDocumentEnd,
-            forMainFrameOnly: true
-        )
-        config.userContentController.addUserScript(findScript)
-        webView = WKWebView(frame: .zero, configuration: config)
-
-        let tv = PanelStyle.makeCodeTextView()
-        tv.textContainerInset = NSSize(width: 20, height: 16)
-        textView = tv
-
-        let scroll = NSScrollView(frame: .zero)
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = false
-        PanelStyle.styleScrollers(in: scroll)
-        scroll.borderType = .noBorder
-        scroll.documentView = tv
-        textScroll = scroll
-
-        let iv = ImageFillView(frame: .zero)
-        iv.isHidden = true
-        imageView = iv
-
         let initialFrame = ScreenManager.shared.contentFrame(for: NSSize(width: 652.0, height: 962.0))
         super.init(
             contentRect: initialFrame,
@@ -89,11 +21,6 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
             backing: .buffered,
             defer: false
         )
-
-        webView.navigationDelegate = self
-        webView.setValue(false, forKey: "drawsBackground")
-        webView.underPageBackgroundColor = .clear
-        webView.allowsMagnification = false
 
         title = "Glance".localized
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -108,12 +35,13 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         titlebarAppearsTransparent = true
         ContentChrome.hideSystemTrafficLights(of: self)
 
-        buildLayout()
-        showWebView()
+        contentView = fileView
+        fileView.onTitlebarMouseDown = { [weak self] in self?.hasBeenManuallyMoved = true }
+        fileView.onDecodedImageSize = { [weak self] size in
+            let frame = ScreenManager.shared.contentFrame(for: Self.calculateImageWindowSize(imageSize: size))
+            self?.setFrame(frame, display: true)
+        }
         installEscapeKeyMonitors()
-        installZoomMonitor()
-        observeThemeChanges()
-
         // The red close button bypasses dismiss()/cancelOperation — stop any
         // in-page media so audio doesn't keep playing after the window closes.
         NotificationCenter.default.addObserver(
@@ -121,7 +49,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
             object: self,
             queue: .main
         ) { [weak self] _ in
-            self?.stopWebMedia()
+            self?.fileView.stopWebMedia()
             NotificationCenter.default.post(name: .init("ContentPanelDidClose"), object: self)
         }
     }
@@ -155,49 +83,6 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
     override func setFrame(_ frameRect: NSRect, display flag: Bool) {
         super.setFrame(frameRect, display: flag)
         Logger.info("ContentPanel frame changed: x=\(frameRect.origin.x), y=\(frameRect.origin.y), width=\(frameRect.size.width), height=\(frameRect.size.height)")
-    }
-
-    override func sendEvent(_ event: NSEvent) {
-        if event.type == .magnify, isVisible {
-            let newZoom = currentZoomLevel * (1 + event.magnification)
-            currentZoomLevel = min(max(newZoom, minZoomLevel), maxZoomLevel)
-            applyZoom()
-            return
-        }
-        super.sendEvent(event)
-    }
-
-    override func magnify(with event: NSEvent) {
-        let newZoom = currentZoomLevel * (1 + event.magnification)
-        currentZoomLevel = min(max(newZoom, minZoomLevel), maxZoomLevel)
-        applyZoom()
-    }
-
-    private func zoomIn() {
-        guard currentZoomLevel < maxZoomLevel else { return }
-        currentZoomLevel *= zoomStep
-        applyZoom()
-    }
-
-    private func zoomOut() {
-        guard currentZoomLevel > minZoomLevel else { return }
-        currentZoomLevel /= zoomStep
-        applyZoom()
-    }
-
-    private static func windowSize(for kind: Kind) -> NSSize {
-        switch kind {
-        case .webpage:
-            return NSSize(width: 720.0, height: 960.0)
-        case .text:
-            return NSSize(width: 720.0, height: 960.0)
-        case .markdown:
-            return NSSize(width: 720.0, height: 960.0)
-        case .pdf:
-            return NSSize(width: 720.0, height: 960.0)
-        case .image:
-            return NSSize(width: 652.0, height: 962.0)
-        }
     }
 
     private static func windowSize(for mediaKind: MediaInfo.Kind) -> NSSize {
@@ -241,6 +126,169 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         return NSSize(width: width, height: height)
     }
 
+    func dismiss() {
+        fileView.stopWebMedia()
+        orderOut(nil)
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        fileView.stopWebMedia()
+        orderOut(nil)
+        NotificationCenter.default.post(name: .init("ContentPanelDidClose"), object: self)
+    }
+
+    private func installEscapeKeyMonitors() {
+        escapeLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, self.shouldCloseForEscape(event) else { return event }
+            self.cancelOperation(nil)
+            return nil
+        }
+
+        escapeGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self = self, self.shouldCloseForEscape(event) else { return }
+            DispatchQueue.main.async {
+                self.cancelOperation(nil)
+            }
+        }
+    }
+
+    private func shouldCloseForEscape(_ event: NSEvent) -> Bool {
+        isVisible && event.keyCode == 53
+    }
+
+    func load(info: MediaInfo) {
+        if info.kind != .image && info.kind != .video {
+            hasBeenManuallyMoved = true
+            setFrame(ScreenManager.shared.contentFrame(for: Self.windowSize(for: info.kind)), display: true)
+        }
+        fileView.load(info: info)
+    }
+}
+
+/// The file viewer shared by the standalone content window and the selected
+/// document in a multi-file preview. Window placement stays with its host.
+final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WKNavigationDelegate {
+    var onTitlebarMouseDown: (() -> Void)?
+    var onDecodedImageSize: ((CGSize) -> Void)?
+    private let webView: WKWebView
+    private let textView: NSTextView
+    private let textScroll: NSScrollView
+    private let imageView: ImageFillView
+    private let titlebar = ContentTitlebarView()
+    private let actionGroup = ContentSegmentGroup()
+    private let saveButton = ContentSegmentButton(text: "Save".localized)
+    private var findButton = NSButton()     // toggles the find bar
+    private let gitDiffButton = ContentSegmentButton(text: "Diff".localized)
+    private var locateButton = NSButton()   // Reveal in Finder, local-only
+    private let statusBar = ContentStatusBar()  // path · kind · size · modified
+    private let addressBar = NSTextField()
+
+    private lazy var webFindBar = ContentFindBar(target: self,
+                                                 previous: #selector(webFindPrev(_:)),
+                                                 next: #selector(webFindNext(_:)),
+                                                 done: #selector(hideWebFindBar))
+    private var webFindField: NSTextField { webFindBar.field }
+    private var webFindCountLabel: NSTextField { webFindBar.countLabel }
+    private var webFindMatchCount = 0
+    private var webFindCurrentIndex = -1
+
+    private enum Kind { case webpage, markdown, text, pdf, image }
+    private var kind: Kind = .webpage
+    private var currentURL: URL? {
+        didSet { locateButton.isHidden = currentURL?.isFileURL != true }
+    }
+    private var currentMediaInfo: MediaInfo?
+    private var currentGitContext: GitDiffService.Context?
+    private var gitDiffLookupID = UUID()
+    private var gitDiffWindows: [GitDiffWindow] = []
+    /// True once the editable text view has unsaved user edits.
+    private(set) var isDirty: Bool = false
+
+    private weak var loadingOverlay: NSView?
+    private weak var loadingIndicator: FocusSweepLoadingView?
+    private weak var loadFailedView: LoadFailedAnimationView?
+
+    private var zoomMonitor: Any?
+
+    private var currentZoomLevel: CGFloat = 1.0
+    private let minZoomLevel: CGFloat = 0.25
+    private let maxZoomLevel: CGFloat = 5.0
+    private let zoomStep: CGFloat = 1.1
+
+
+    init(embedded: Bool = false) {
+        let config = WKWebViewConfiguration()
+        PanelStyle.styleWebScrollbars(in: config)
+        let findScript = WKUserScript(
+            source: ContentViewerWindow.findHelperJS,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(findScript)
+        webView = WKWebView(frame: .zero, configuration: config)
+
+        let tv = PanelStyle.makeCodeTextView()
+        tv.textContainerInset = NSSize(width: 20, height: 16)
+        textView = tv
+
+        let scroll = NSScrollView(frame: .zero)
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        PanelStyle.styleScrollers(in: scroll)
+        scroll.borderType = .noBorder
+        scroll.documentView = tv
+        textScroll = scroll
+
+        let iv = ImageFillView(frame: .zero)
+        iv.isHidden = true
+        imageView = iv
+
+        super.init(frame: NSRect(x: 0, y: 0, width: 652, height: 962))
+        titlebar.showsWindowControls = !embedded
+        webView.navigationDelegate = self
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.underPageBackgroundColor = .clear
+        webView.allowsMagnification = false
+
+        buildLayout()
+        showWebView()
+        observeThemeChanges()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let zoomMonitor { NSEvent.removeMonitor(zoomMonitor); self.zoomMonitor = nil }
+        guard window != nil else {
+            stopWebMedia()
+            return
+        }
+        installZoomMonitor()
+    }
+
+    deinit {
+        if let zoomMonitor { NSEvent.removeMonitor(zoomMonitor) }
+    }
+
+    override func magnify(with event: NSEvent) {
+        let newZoom = currentZoomLevel * (1 + event.magnification)
+        currentZoomLevel = min(max(newZoom, minZoomLevel), maxZoomLevel)
+        applyZoom()
+    }
+
+    private func zoomIn() {
+        guard currentZoomLevel < maxZoomLevel else { return }
+        currentZoomLevel *= zoomStep
+        applyZoom()
+    }
+
+    private func zoomOut() {
+        guard currentZoomLevel > minZoomLevel else { return }
+        currentZoomLevel /= zoomStep
+        applyZoom()
+    }
+
     private func resetZoom() {
         currentZoomLevel = 1.0
         imageView.resetPan()
@@ -271,7 +319,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
     }
 
     private func buildLayout() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 652.0, height: 962.0))
+        let root = self
         // Solid ink/1 base, shared by the titlebar, body and status bar.
         ContentChrome.paint(root, ContentChrome.window)
         let bounds = root.bounds
@@ -282,7 +330,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         titlebar.autoresizingMask = [.width, .minYMargin]
         titlebar.onResize = { [weak self] in self?.layoutToolbarButtons() }
         // Clicking the chrome counts as taking the window over from PreviewPanel.
-        titlebar.onMouseDown = { [weak self] in self?.hasBeenManuallyMoved = true }
+        titlebar.onMouseDown = { [weak self] in self?.onTitlebarMouseDown?() }
 
         // Address bar replaces the centred title for web pages.
         ContentChrome.styleAddressBar(addressBar)
@@ -296,9 +344,8 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
                                                   target: self, action: #selector(findTapped))
         titlebar.addSubview(findButton)
 
-        locateButton = ContentChrome.makeIconButton(symbol: "folder",
-                                                    tooltip: "Reveal in Finder".localized,
-                                                    target: self, action: #selector(locateTapped))
+        locateButton = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
+                                      target: self, action: #selector(locateTapped))
         locateButton.isHidden = true
         titlebar.addSubview(locateButton)
 
@@ -382,7 +429,6 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         root.addSubview(statusBar)
 
         root.addSubview(titlebar)
-        contentView = root
         layoutToolbarButtons()
     }
 
@@ -403,21 +449,10 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
                              rightLimit: groupMinX - 12)
     }
 
-    func dismiss() {
-        stopWebMedia()
-        orderOut(nil)
-    }
-
-    override func cancelOperation(_ sender: Any?) {
-        stopWebMedia()
-        orderOut(nil)
-        NotificationCenter.default.post(name: .init("ContentPanelDidClose"), object: self)
-    }
-
     /// Pause in-page audio/video and halt loading so a dismissed panel (e.g.
     /// a direct mp4 URL rendered by WKWebView) doesn't keep playing sound in
     /// the background. The webView itself is reused across loads.
-    private func stopWebMedia() {
+    func stopWebMedia() {
         webView.stopLoading()
         webView.evaluateJavaScript(
             "document.querySelectorAll('video,audio').forEach(function(m){ m.pause(); })",
@@ -425,28 +460,14 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         )
     }
 
-    private func installEscapeKeyMonitors() {
-        escapeLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self = self, self.shouldCloseForEscape(event) else { return event }
-            self.cancelOperation(nil)
-            return nil
-        }
-
-        escapeGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self = self, self.shouldCloseForEscape(event) else { return }
-            DispatchQueue.main.async {
-                self.cancelOperation(nil)
-            }
-        }
-    }
-
-    private func shouldCloseForEscape(_ event: NSEvent) -> Bool {
-        isVisible && event.keyCode == 53
-    }
-
     private func installZoomMonitor() {
-        zoomMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self = self, event.window === self, self.isVisible else { return event }
+        zoomMonitor = NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel, .magnify]) { [weak self] event in
+            guard let self, let window = self.window, event.window === window, window.isVisible,
+                  self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return event }
+            if event.type == .magnify {
+                self.magnify(with: event)
+                return nil
+            }
             if event.modifierFlags.contains(.command) {
                 let delta = event.scrollingDeltaY
                 if delta > 0 {
@@ -465,32 +486,21 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         resetGitDiffAvailability()
         showLoading()
 
-        if info.kind != .image && info.kind != .video {
-            let fixedFrame = ScreenManager.shared.contentFrame(for: Self.windowSize(for: info.kind))
-            hasBeenManuallyMoved = true
-            setFrame(fixedFrame, display: true)
-        }
-
+        currentURL = info.url
         switch info.kind {
         case .markdown:
-            currentURL = info.url
             kind = .markdown
-            locateButton.isHidden = !info.url.isFileURL
             showFileIdentity(for: info.url)
             refreshSaveButton()
             refreshGitDiffAvailability(for: info.url)
             renderMarkdownView(url: info.url)
         case .text:
-            currentURL = info.url
             kind = .text
-            locateButton.isHidden = !info.url.isFileURL
             showFileIdentity(for: info.url)
             refreshGitDiffAvailability(for: info.url)
             loadEditableText(url: info.url)
         case .pdf:
-            currentURL = info.url
             kind = .pdf
-            locateButton.isHidden = !info.url.isFileURL
             showFileIdentity(for: info.url)
             refreshSaveButton()
             if info.url.isFileURL {
@@ -500,10 +510,8 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
             }
             showWebView()
         case .image:
-            currentURL = info.url
             kind = .image
             resetZoom()
-            locateButton.isHidden = !info.url.isFileURL
             showFileIdentity(for: info.url)
             refreshSaveButton()
             updateImageInfoBar(with: info)
@@ -528,9 +536,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
                 }
             }
         default:
-            currentURL = info.url
             kind = .webpage
-            locateButton.isHidden = !info.url.isFileURL
             showAddressBarIdentity(for: info.url)
             refreshSaveButton()
             webView.load(URLRequest(url: info.url))
@@ -546,10 +552,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         if let image = image {
             imageView.image = image
             showImageView()
-            let imageSize = image.size
-            let windowSize = Self.calculateImageWindowSize(imageSize: imageSize)
-            let imageFrame = ScreenManager.shared.contentFrame(for: windowSize)
-            setFrame(imageFrame, display: true)
+            onDecodedImageSize?(image.size)
         } else {
             let html = """
             <html><head><style>
@@ -591,9 +594,10 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
             let raw = await ContentViewerWindow.fetchTextContent(from: url)
             let html = ContentViewerWindow.wrapMarkdownInHTML(raw, documentTop: ContentChrome.documentTop)
             await MainActor.run {
-                self?.webView.loadHTMLString(html, baseURL: url)
-                self?.showWebView()
-                self?.hideLoading()
+                guard let self, self.currentURL == url else { return }
+                self.webView.loadHTMLString(html, baseURL: url)
+                self.showWebView()
+                self.hideLoading()
             }
         }
     }
@@ -603,10 +607,11 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
     /// clean (isDirty = false) until the user actually types.
     private func loadEditableText(url: URL) {
         isDirty = false
+        refreshSaveButton()
         Task.detached { [weak self] in
             let raw = await ContentViewerWindow.fetchTextContent(from: url)
             await MainActor.run {
-                guard let self = self else { return }
+                guard let self, self.currentURL == url else { return }
                 (self.textView.textStorage as? CodeAttributedString)?.language = ContentViewerWindow.hljsLanguage(for: url)
                 self.textView.string = raw
                 self.isDirty = false
@@ -627,7 +632,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         webView.isHidden = true
         textScroll.isHidden = false
         imageView.isHidden = true
-        makeFirstResponder(textView)
+        window?.makeFirstResponder(textView)
     }
 
     private func showImageView() {
@@ -682,7 +687,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         DispatchQueue.global(qos: .userInitiated).async {
             let snapshot = GitDiffService.makeSnapshot(for: context)
             DispatchQueue.main.async { [weak self] in
-                guard let self = self else { return }
+                guard let self, self.window != nil, self.currentURL == context.fileURL else { return }
                 self.gitDiffButton.isEnabled = true
                 self.gitDiffButton.text = "Diff".localized
 
@@ -690,7 +695,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
                     let alert = NSAlert()
                     alert.messageText = "Couldn't load Git diff".localized
                     alert.informativeText = context.fileURL.path
-                    alert.beginSheetModal(for: self, completionHandler: nil)
+                    if let host = self.window { alert.beginSheetModal(for: host, completionHandler: nil) }
                     return
                 }
 
@@ -712,7 +717,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
 
     @objc private func locateTapped() {
         guard let url = currentURL, url.isFileURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        NSWorkspace.shared.revealInFinder(url)
     }
 
     @objc private func addressBarSubmitted() {
@@ -726,11 +731,12 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         }
         guard let url = URL(string: urlString) else { return }
         currentURL = url
+        layoutToolbarButtons()
         webView.load(URLRequest(url: url))
     }
 
     @objc private func saveTapped() {
-        guard BillingCoordinator.shared.requireLocalTool("Save".localized, over: self) else { return }
+        guard let window, BillingCoordinator.shared.requireLocalTool("Save".localized, over: window) else { return }
         guard kind == .text, let url = currentURL, url.isFileURL else { return }
         let body = textView.string
         do {
@@ -744,7 +750,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         } catch {
             let alert = NSAlert(error: error)
             alert.messageText = String(format: "Couldn't save %@".localized, url.lastPathComponent)
-            alert.beginSheetModal(for: self, completionHandler: nil)
+            if let host = self.window { alert.beginSheetModal(for: host, completionHandler: nil) }
         }
     }
 
@@ -849,8 +855,8 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
 
     private func showWebFindBar() {
         webFindBar.isHidden = false
-        webFindBar.frame.origin = ContentChrome.findBarOrigin(in: contentView?.bounds ?? .zero)
-        makeFirstResponder(webFindField)
+        webFindBar.frame.origin = ContentChrome.findBarOrigin(in: bounds)
+        window?.makeFirstResponder(webFindField)
         webFindField.selectText(nil)
         if !webFindField.stringValue.isEmpty {
             runWebFind(query: webFindField.stringValue)
@@ -863,7 +869,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
         webFindMatchCount = 0
         webFindCurrentIndex = -1
         updateWebFindCountLabel()
-        makeFirstResponder(webView)
+        window?.makeFirstResponder(webView)
     }
 
     private func runWebFind(query: String) {
@@ -933,8 +939,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
     @objc private func updateAppearance() {
         // Theme tokens are fixed for the session (a theme change relaunches), so
         // a preferences change only re-asserts the layer colour snapshots.
-        guard let root = contentView else { return }
-        ContentChrome.paint(root, ContentChrome.window)
+        ContentChrome.paint(self, ContentChrome.window)
         if let loadingOverlay { ContentChrome.paint(loadingOverlay, ContentChrome.window) }
         titlebar.applyTheme()
         actionGroup.applyTheme()
@@ -945,7 +950,7 @@ final class ContentPanel: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKN
 
 }
 
-extension ContentPanel {
+extension FileContentView {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         hideLoading()
     }

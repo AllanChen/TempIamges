@@ -88,7 +88,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         firstRunGuidePending = isFirstRun && !PermissionManager.shared.canUsePeek
             && !Preferences.shared.permissionSetupDismissed
         // As a regular (Dock/Cmd-Tab) app, a fresh launch with no window would
-        // otherwise start in the background. Bring it to the front so `run.sh`
+        // otherwise start in the background. Bring it to the front so `macos.sh`
         // visibly focuses the app.
         NSApp.activate(ignoringOtherApps: true)
         // Close any stale preview when the system wakes from sleep.
@@ -178,7 +178,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     func application(_ application: NSApplication, open urls: [URL]) {
         let mediaURLs = urls.filter { url in
             if BillingCoordinator.shared.handlePaymentReturn(url) { return false }
-            if url.scheme == "glance", url.host == "auth" { completeAuthCallback(url); return false }
+            if url.scheme == ClientEnvironment.urlScheme, url.host == "auth" { completeAuthCallback(url); return false }
             return true
         }
         if pathDetector == nil || imageLoader == nil {
@@ -324,7 +324,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
 
         Logger.info("AppDelegate: Received deep link \(url.scheme ?? "")://\(url.host ?? "")\(url.path)")
         if BillingCoordinator.shared.handlePaymentReturn(url) { return }
-        guard url.scheme == "glance",url.host == "auth" else{return}
+        guard url.scheme == ClientEnvironment.urlScheme,url.host == "auth" else{return}
         completeAuthCallback(url)
     }
     private func completeAuthCallback(_ url:URL) {
@@ -700,9 +700,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
 
             let group = DispatchGroup()
             var resultsByToken: [String: [FileNameResolver.Match]] = [:]
+            guard let resolver = self.fileNameResolver else { return }
             for token in uniqueTokens {
                 group.enter()
-                self.fileNameResolver?.resolve(token: token) { matches in
+                resolver.resolveSelection(token: token, contextDirectories: contextDirectories,
+                                          isCurrent: { requestID == self.activeRequestID }) { matchedTerm, matches in
                     // Closest to any of the selection's folders first; ties keep the resolver's order.
                     func distance(_ url: URL) -> Int {
                         contextDirectories.map { Self.treeDistance(from: $0, to: url) }.min() ?? 0
@@ -711,7 +713,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                         let a = distance($0.element.url), b = distance($1.element.url)
                         return a != b ? a < b : $0.offset < $1.offset
                     }.map(\.element)
-                    let exact = sorted.filter { $0.url.lastPathComponent.caseInsensitiveCompare(token) == .orderedSame }
+                    let exact = sorted.filter { $0.url.lastPathComponent.caseInsensitiveCompare(matchedTerm) == .orderedSame }
                     resultsByToken[token] = exact.isEmpty ? Array(sorted.prefix(1)) : exact
                     group.leave()
                 }
@@ -723,15 +725,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                 // the other selected names.
                 let maxFromSpotlight = max(0, 24 - resolved.count)
                 var spotlight: [FileNameResolver.Match] = []
+                var seenURLs = Set(resolved.compactMap(\.url))
                 var cursors = Array(repeating: 0, count: uniqueTokens.count)
                 outer: while spotlight.count < maxFromSpotlight {
                     var advanced = false
                     for (i, token) in uniqueTokens.enumerated() {
                         let list = resultsByToken[token] ?? []
                         if cursors[i] < list.count {
-                            spotlight.append(list[cursors[i]])
+                            let match = list[cursors[i]]
                             cursors[i] += 1
                             advanced = true
+                            guard seenURLs.insert(match.url).inserted else { continue }
+                            spotlight.append(match)
                             if spotlight.count >= maxFromSpotlight { break outer }
                         }
                     }
@@ -979,7 +984,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
             NSWorkspace.shared.open(info.url)
         case .other, .folder:
             if info.isLocal {
-                NSWorkspace.shared.activateFileViewerSelecting([info.url])
+                NSWorkspace.shared.revealInFinder(info.url)
             } else {
                 NSWorkspace.shared.open(info.url)
             }
@@ -1491,7 +1496,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
             openInViewerWindow(info: info)
             closeHomeIfVisible()
         case .other:
-            if info.isLocal { NSWorkspace.shared.activateFileViewerSelecting([info.url]) }
+            if info.isLocal { NSWorkspace.shared.revealInFinder(info.url) }
             else { NSWorkspace.shared.open(info.url) }
         case .folder:
             openFolder(info.url)
@@ -1631,7 +1636,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
 extension AppDelegate {
     func writeDebugMarker(_ message: String) {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("Glance/debug_marker.txt")
+            .appendingPathComponent(ClientEnvironment.appName).appendingPathComponent("debug_marker.txt")
         let text = "\(Date()): \(message)\n"
         if let data = text.data(using: .utf8) {
             if FileManager.default.fileExists(atPath: url.path) {

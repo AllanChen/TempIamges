@@ -48,10 +48,37 @@ final class FileNameResolver {
         let normalizedToken: String
     }
 
-    func resolve(token: String,
-                  timeout: TimeInterval = 1.5,
-                  limit: Int = 24,
-                  completion: @escaping ([Match]) -> Void) {
+    /// Try the full filename first. Keep spaces within the remainder intact
+    /// ("Read Team  Notes.md"), then try the last word for longer prose.
+    static func searchTerms(for token: String) -> [String] {
+        guard !token.contains("/"), !(token as NSString).pathExtension.isEmpty else { return [token] }
+        let words = token.split(whereSeparator: \.isWhitespace)
+        guard words.count > 1, let last = words.last else { return [token] }
+        let remainder = String(token[words[1].startIndex...])
+        return words.count == 2 ? [token, remainder] : [token, remainder, String(last)]
+    }
+
+    func resolveSelection(token: String, contextDirectories: [URL],
+                          isCurrent: @escaping () -> Bool,
+                          completion: @escaping (String, [Match]) -> Void) {
+        let terms = Self.searchTerms(for: token)
+        func search(at index: Int) {
+            let term = terms[index]
+            resolve(token: term, contextDirectories: contextDirectories) { matches in
+                if matches.isEmpty, index + 1 < terms.count, isCurrent() {
+                    search(at: index + 1)
+                } else {
+                    completion(term, matches)
+                }
+            }
+        }
+        search(at: 0)
+    }
+
+    private func resolve(token: String, contextDirectories: [URL],
+                         timeout: TimeInterval = 1.5,
+                         limit: Int = 24,
+                         completion: @escaping ([Match]) -> Void) {
         let normalizedToken = normalizeToken(token)
         guard !normalizedToken.isEmpty else {
             completion([])
@@ -75,6 +102,16 @@ final class FileNameResolver {
                 return
             }
 
+            if !normalizedToken.contains("/") {
+                let nearby = contextDirectories.compactMap { directory in
+                    self.makeMatch(url: directory.appendingPathComponent(normalizedToken))
+                }
+                if !nearby.isEmpty {
+                    let matches = self.deduplicateAndSort(matches: nearby, limit: limit)
+                    DispatchQueue.main.async { completion(matches) }
+                    return
+                }
+            }
             let quickMatches = self.quickFilesystemMatches(token: normalizedToken, limit: limit)
             if !quickMatches.isEmpty {
                 if normalizedToken.contains("/"), let best = quickMatches.first {
@@ -109,6 +146,12 @@ final class FileNameResolver {
                 resultLock.unlock()
             }
 
+            func snapshot() -> [Match] {
+                resultLock.lock()
+                defer { resultLock.unlock() }
+                return allMatches
+            }
+
             group.enter()
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 defer { group.leave() }
@@ -133,14 +176,14 @@ final class FileNameResolver {
             }
 
             let timeoutWork = DispatchWorkItem { [weak self] in
-                self?.finishResolution(id: resolution.id, matches: allMatches, limit: limit,
+                self?.finishResolution(id: resolution.id, matches: snapshot(), limit: limit,
                                        reason: "timeout", token: normalizedToken)
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timeoutWork)
 
             group.notify(queue: .main) { [weak self] in
                 timeoutWork.cancel()
-                self?.finishResolution(id: resolution.id, matches: allMatches, limit: limit,
+                self?.finishResolution(id: resolution.id, matches: snapshot(), limit: limit,
                                        reason: "completed", token: normalizedToken)
             }
         }

@@ -39,7 +39,7 @@
 ├── AGENTS.md                    # 自动化代理规则入口
 ├── agent.md                     # 指向 AGENTS.md 的兼容入口
 ├── CLAUDE.md                    # 工程硬约束
-└── run.sh / run / glance-cli-run.sh  # 保留原命令的轻量转发入口
+└── macos.sh / run / glance-cli-run.sh  # 保留原命令的轻量转发入口
 ```
 
 当前目录契约见 [系统规范](../spec.md)，迁移映射见 [目录整理记录](repository-reorganization.md)。以下 macOS 源码分层为保留的技术说明。
@@ -136,12 +136,12 @@ App 启动
 
 | 文件 | 说明 |
 | --- | --- |
-| `clients/macos/Glance/build.sh` | 构建脚本。默认 Release，可传入 `Debug`。构建成功后复制 `Glance.app` 到 `clients/macos/`。 |
+| `clients/macos/Glance/build.sh` | 默认构建 `Glance Dev.app`，显式传入 `Release` 构建 `Glance.app`。 |
 | `clients/macos/Glance/project.yml` | XcodeGen 配置，声明 bundle id、macOS deployment target、源码、资源和构建目录。 |
 | `clients/macos/Glance/Glance.xcodeproj/` | 当前可直接使用的 Xcode 工程。 |
 | `clients/macos/Glance/Info.plist` | 应用 bundle 信息，包含 `LSUIElement=true`，因此应用作为菜单栏工具运行。 |
 | `clients/macos/Glance/Glance.entitlements` | 当前调试 entitlement，包含 `com.apple.security.get-task-allow`。 |
-| `run.sh` | 本地运行辅助脚本，会先停止已有 Glance 进程，再打开 `clients/macos/Glance.app` 并 tail 日志。 |
+| `macos.sh` | 构建并重启当前仓库的 `clients/macos/Glance Dev.app`，跟踪 `~/Library/Application Support/Glance Dev/app.log`。传入 `--release` 构建正式版并替换 `/Applications/Glance.app`。 |
 
 ## 运行时持久化
 

@@ -47,7 +47,7 @@
 | `:memory:.ses` | `docs/archive/local-state/:memory:.ses` |
 | `scripts/refresh-brand-media.py` | `design/marketing/scripts/refresh-brand-media.py` |
 | `scripts` | `clients/macos/scripts` |
-| `run.sh` | `clients/macos/run.sh` |
+| `macos.sh`（原 `run.sh`） | `clients/macos/macos.sh` |
 | `run` | `clients/macos/run` |
 | `glance-cli-run.sh` | `server/glance-cli-run.sh` |
 | `desktop-1440-screenshot.png` | `design/website/screenshots/desktop-1440-screenshot.png` |
@@ -56,7 +56,7 @@
 | `i18n-zh-desktop.png` | `design/website/screenshots/i18n-zh-desktop.png` |
 | `mobile-screenshot.png` | `design/website/screenshots/mobile-screenshot.png` |
 
-`run.sh`、`run`、`glance-cli-run.sh` 的实现已归入所属模块；根目录同名脚本保留为兼容转发入口。执行权限与参数转发保留。
+`macos.sh`、`run`、`glance-cli-run.sh` 的实现已归入所属模块；根目录同名脚本保留为兼容转发入口。执行权限与参数转发保留。
 
 `.git`、`.github`、`.agents`、`.claude`、`.baoyu-skills`、`.gstack`、`.playwright-mcp`、`.sisyphus` 等工具目录保留在原处。历史工具日志可能提到旧路径，作为历史证据保留，不作为当前执行步骤。`.venv` 保留在仓库根目录，避免破坏主虚拟环境的绝对解释器路径。
 

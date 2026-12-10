@@ -639,7 +639,7 @@ final class BillingCoordinator {
     }
   }
   func handlePaymentReturn(_ url: URL) -> Bool {
-    guard url.scheme == "glance", url.host == "payment", url.path == "/return",
+    guard url.scheme == ClientEnvironment.urlScheme, url.host == "payment", url.path == "/return",
       let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: {
         $0.name == "order"
       })?.value,

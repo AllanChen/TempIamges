@@ -1,13 +1,14 @@
 import AppKit
 import Foundation
+import AuthenticationServices
 import CryptoKit
 import Security
 
-final class AuthManager {
+final class AuthManager: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = AuthManager()
 
     private let apiBase = URL(string: "https://api.glancepreview.com")!
-    private let nativeCallback = "glance://auth/callback"
+    private let nativeCallback = "\(ClientEnvironment.urlScheme)://auth/callback"
     private let sessionKey = "glance.auth.session"
     private let decoder = JSONDecoder()
     private let encoder = JSONEncoder()
@@ -16,7 +17,10 @@ final class AuthManager {
     private var cachedSession: AuthSession?
     private var pendingOAuth: (state: String, verifier: String)?
 
-    private init() {
+    private var browserSession: ASWebAuthenticationSession?
+
+    private override init() {
+        super.init()
         decoder.keyDecodingStrategy = .useDefaultKeys
         encoder.keyEncodingStrategy = .useDefaultKeys
         cachedSession = loadSessionFromStorage()
@@ -38,7 +42,12 @@ final class AuthManager {
         session != nil
     }
 
-    func openGoogleSignIn() {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        NSApp.keyWindow ?? NSApp.mainWindow ?? NSWindow()
+    }
+
+    @MainActor func openGoogleSignIn() {
+        if ClientEnvironment.isDevelopmentApp, browserSession != nil { return }
         let verifier = UUID().uuidString.replacingOccurrences(of: "-", with: "") + UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let state = UUID().uuidString.replacingOccurrences(of: "-", with: "")
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
@@ -48,7 +57,35 @@ final class AuthManager {
         components.queryItems = [URLQueryItem(name: "client", value: "glance"),
                                 URLQueryItem(name: "state", value: state), URLQueryItem(name: "code_challenge", value: challenge),
                                 URLQueryItem(name: "device_id", value: BillingIdentity.deviceID)]
-        if let url = components.url { NSWorkspace.shared.open(url) }
+        guard let url = components.url else { return }
+        guard ClientEnvironment.isDevelopmentApp else { NSWorkspace.shared.open(url); return }
+        // Capture the server's glance:// OAuth return inside this session.
+        // Launch Services can keep the installed Glance as the system handler.
+        let browser = ASWebAuthenticationSession(url: url, callbackURLScheme: "glance") { [weak self] callback, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.browserSession = nil
+                guard let callback else {
+                    self.pendingOAuth = nil
+                    if let error, (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin {
+                        BillingCoordinator.shared.showAuthenticationError(error.localizedDescription)
+                    }
+                    return
+                }
+                self.handleCallbackURL(callback) { result in
+                    if case .failure(let error) = result {
+                        BillingCoordinator.shared.showAuthenticationError(error.localizedDescription)
+                    }
+                }
+            }
+        }
+        browser.presentationContextProvider = self
+        browserSession = browser
+        if !browser.start() {
+            browserSession = nil
+            pendingOAuth = nil
+            BillingCoordinator.shared.showAuthenticationError("Please start sign-in again.".localized)
+        }
     }
 
     func sendEmailCode(email: String, completion: @escaping (Result<EmailCodeResponse, AuthError>) -> Void) {
@@ -81,7 +118,7 @@ final class AuthManager {
     }
 
     func handleCallbackURL(_ url: URL, completion: @escaping (Result<AuthSession, AuthError>) -> Void) {
-        guard url.scheme == "glance", url.host == "auth", url.path == "/callback" else {
+        guard (url.scheme == ClientEnvironment.urlScheme || url.scheme == "glance"), url.host == "auth", url.path == "/callback" else {
             completion(.failure(.message("Unsupported callback URL.")))
             return
         }
@@ -281,7 +318,7 @@ final class AuthManager {
         // Keychain storage. A denied read never opens a password dialog.
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "ai.mcreator.glance.auth",
+            kSecAttrService as String: ClientEnvironment.isDevelopmentApp ? "ai.mcreator.glance.auth.dev" : "ai.mcreator.glance.auth",
             kSecAttrAccount as String: sessionKey,
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
             kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail

@@ -4,6 +4,19 @@ set -e
 # Daily builds are for local testing. Release must be requested explicitly.
 CONFIG="${1:-Debug}"
 case "$CONFIG" in Debug|Release) ;; *) echo "Expected Debug or Release"; exit 1 ;; esac
+if [[ $# -gt 1 ]]; then
+    echo 'Usage: build.sh [Debug|Release]' >&2
+    exit 2
+fi
+APP_NAME=Glance
+APP_ID=com.glance.app
+BUILD_SETTINGS=()
+if [[ "$CONFIG" == Debug ]]; then
+    APP_NAME="Glance Dev"
+    APP_ID=com.glance.app.dev
+    BUILD_SETTINGS=( "GLANCE_PRODUCT_NAME=$APP_NAME" "GLANCE_PRODUCT_ID=$APP_ID"
+                     GLANCE_URL_SCHEME=glance-dev GLANCE_HANDLER_RANK=Alternate )
+fi
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -43,16 +56,11 @@ xcodebuild \
     -scheme Glance \
     -configuration "$CONFIG" \
     -derivedDataPath ./DerivedData \
-    build
+    "${BUILD_SETTINGS[@]}" build
 
-BUILT_APP=$(find "./DerivedData/Build/Products/$CONFIG" -name "Glance.app" -type d | head -n 1)
-
-if [ -z "$BUILT_APP" ]; then
-    BUILT_APP=$(find "./debug/$CONFIG" -name "Glance.app" -type d | head -n 1)
-fi
-
-if [ -z "$BUILT_APP" ]; then
-    echo "Error: Could not find built Glance.app"
+BUILT_APP="./DerivedData/Build/Products/$CONFIG/$APP_NAME.app"
+if [[ ! -d "$BUILT_APP" || "$(plutil -extract CFBundleIdentifier raw "$BUILT_APP/Contents/Info.plist")" != "$APP_ID" ]]; then
+    echo "Error: expected $APP_NAME ($APP_ID) at $BUILT_APP" >&2
     exit 1
 fi
 
@@ -88,7 +96,7 @@ if [ -d "./Resources/Assets.xcassets" ]; then
     fi
 fi
 
-DEST_APP="$PROJECT_ROOT/Glance.app"
+DEST_APP="$PROJECT_ROOT/$APP_NAME.app"
 
 [ -d "$DEST_APP" ] && rm -rf "$DEST_APP"
 
@@ -136,11 +144,11 @@ codesign --verify --deep --strict "$DEST_APP"
 
 SIGNATURE_INFO="$(codesign -dvv "$DEST_APP" 2>&1)"
 if [ "$ALLOW_ADHOC" != "1" ] && printf '%s\n' "$SIGNATURE_INFO" | grep -q '^Signature=adhoc$'; then
-    echo "Error: final Glance.app is not signed with a persistent identity."
+    echo "Error: final $APP_NAME.app is not signed with a persistent identity."
     exit 1
 fi
 if [ "$ALLOW_ADHOC" != "1" ] && ! printf '%s\n' "$SIGNATURE_INFO" | grep -q '^Authority='; then
-    echo "Error: final Glance.app has no certificate authority in its signature."
+    echo "Error: final $APP_NAME.app has no certificate authority in its signature."
     exit 1
 fi
 if [ "$ALLOW_ADHOC" = "1" ]; then
@@ -159,13 +167,13 @@ echo "  Local build ($CONFIG): $DEST_APP"
 if [ "${GLANCE_DMG:-0}" = "1" ]; then
     VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST_APP/Contents/Info.plist")"
     DIST_DIR="$PROJECT_ROOT/dist"
-    DMG_PATH="$DIST_DIR/Glance-$VERSION.dmg"
+    DMG_PATH="$DIST_DIR/$APP_NAME-$VERSION.dmg"
     STAGING="$(mktemp -d "${TMPDIR:-/tmp}/glance-dmg.XXXXXX")"
     mkdir -p "$DIST_DIR"
     rm -f "$DMG_PATH"
-    cp -R "$DEST_APP" "$STAGING/Glance.app"
+    cp -R "$DEST_APP" "$STAGING/$APP_NAME.app"
     ln -s /Applications "$STAGING/Applications"
-    hdiutil create -quiet -volname "Glance $VERSION" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH"
+    hdiutil create -quiet -volname "$APP_NAME $VERSION" -srcfolder "$STAGING" -ov -format UDZO "$DMG_PATH"
     rm -rf "$STAGING"
     echo "  DMG: $DMG_PATH"
 fi

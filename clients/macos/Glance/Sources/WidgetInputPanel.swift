@@ -1261,7 +1261,7 @@ final class WidgetMaskEditorPanel: NSPanel {
             do {
                 guard let data = export() else { throw WidgetMaskError.exportFailed }
                 let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-                    .appendingPathComponent("Glance/Widget Masks", isDirectory: true)
+                    .appendingPathComponent(ClientEnvironment.appName).appendingPathComponent("Widget Masks", isDirectory: true)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let url = directory.appendingPathComponent("mask-\(UUID().uuidString).png")
                 try data.write(to: url, options: .atomic)

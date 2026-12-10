@@ -48,7 +48,9 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
 
     private enum Kind { case webpage, markdown, text, pdf }
     private var kind: Kind = .webpage
-    private var currentURL: URL?
+    private var currentURL: URL? {
+        didSet { locateButton.isHidden = currentURL?.isFileURL != true }
+    }
     /// True once the editable text view has unsaved user edits. Drives whether
     /// the always-visible Save button is clickable.
     private var isDirty: Bool = false
@@ -114,7 +116,6 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         kind = .webpage
         title = url.host ?? url.absoluteString
         webView.load(URLRequest(url: url))
-        locateButton.isHidden = !url.isFileURL
         showAddressBarIdentity(for: url)
         refreshSaveButton()
         layoutToolbarButtons()
@@ -130,7 +131,6 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         currentURL = url
         kind = .markdown
         title = url.lastPathComponent
-        locateButton.isHidden = !url.isFileURL
         showFileIdentity(for: url)
         refreshSaveButton()
         layoutToolbarButtons()
@@ -146,7 +146,6 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         currentURL = url
         kind = .text
         title = url.lastPathComponent
-        locateButton.isHidden = !url.isFileURL
         showFileIdentity(for: url)
         layoutToolbarButtons()
         showLoading()
@@ -161,7 +160,6 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         currentURL = url
         kind = .pdf
         title = url.lastPathComponent
-        locateButton.isHidden = !url.isFileURL
         showFileIdentity(for: url)
         refreshSaveButton()
         layoutToolbarButtons()
@@ -225,9 +223,8 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
                                                   target: self, action: #selector(findTapped))
         titlebar.addSubview(findButton)
 
-        locateButton = ContentChrome.makeIconButton(symbol: "folder",
-                                                    tooltip: "Reveal in Finder".localized,
-                                                    target: self, action: #selector(locateTapped))
+        locateButton = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
+                                      target: self, action: #selector(locateTapped))
         locateButton.isHidden = true
         titlebar.addSubview(locateButton)
 
@@ -434,7 +431,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
 
     @objc private func locateTapped() {
         guard let url = currentURL, url.isFileURL else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([url])
+        NSWorkspace.shared.revealInFinder(url)
     }
 
     @objc private func saveTapped() {
@@ -474,6 +471,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         }
         guard let url = URL(string: urlString) else { return }
         currentURL = url
+        layoutToolbarButtons()
         title = url.host ?? url.absoluteString
         webView.load(URLRequest(url: url))
     }
@@ -1343,6 +1341,10 @@ final class ContentTitlebarView: NSView {
     var onResize: (() -> Void)?
     var onMouseDown: (() -> Void)?
 
+    var showsWindowControls = true {
+        didSet { lights.forEach { $0.isHidden = !showsWindowControls } }
+    }
+
     private lazy var lights: [TrafficLightButton] = [
         TrafficLightButton(color: NSColor(srgbRed: 237 / 255, green: 106 / 255, blue: 94 / 255, alpha: 1),
                            target: self, action: #selector(closeTapped)),
@@ -1381,8 +1383,9 @@ final class ContentTitlebarView: NSView {
     /// anything right of `rightLimit`. Titles use the Figma 16 pt text frame at
     /// y 14; the web address field is a 26 pt control.
     func centerTitle(_ view: NSView, rightLimit: CGFloat) {
-        let mid = bounds.midX
-        let half = max(20, min(mid - 84, rightLimit - mid))
+        let leftInset: CGFloat = showsWindowControls ? 84 : 12
+        let mid = showsWindowControls ? bounds.midX : (leftInset + max(leftInset, rightLimit)) / 2
+        let half = showsWindowControls ? max(20, min(mid - leftInset, rightLimit - mid)) : mid - leftInset
         if view === titleLabel {
             titleLabel.frame = NSRect(x: mid - half, y: 14, width: half * 2, height: 16)
         } else {

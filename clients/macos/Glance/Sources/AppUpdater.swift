@@ -10,7 +10,7 @@ final class AppUpdater: NSObject, NSMenuItemValidation {
     private var started = false
 
     func start() {
-        check(manual: false)
+        if !ClientEnvironment.isDevelopmentApp { check(manual: false) }
     }
 
     @objc func checkForUpdates(_ sender: Any?) {
@@ -64,7 +64,7 @@ private final class LaunchUpdateDriver: NSObject, SPUUserDriver {
             alert.messageText = String(format: "Glance %@ is available.".localized, appcastItem.displayVersionString)
             if appcastItem.isInformationOnlyUpdate {
                 alert.informativeText = "This version requires a manual download.".localized
-            } else {
+            } else if !ClientEnvironment.isDevelopmentApp {
                 alert.addButton(withTitle: "Install".localized)
                 alert.addButton(withTitle: "Cancel".localized)
             }
@@ -73,7 +73,7 @@ private final class LaunchUpdateDriver: NSObject, SPUUserDriver {
                 return
             }
         }
-        guard !appcastItem.isInformationOnlyUpdate else {
+        guard !ClientEnvironment.isDevelopmentApp, !appcastItem.isInformationOnlyUpdate else {
             reply(.dismiss)
             return
         }

@@ -25,7 +25,7 @@ final class FilenameCache {
     private var storeURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory,
                                              in: .userDomainMask).first!
-            .appendingPathComponent("Glance", isDirectory: true)
+            .appendingPathComponent(ClientEnvironment.appName, isDirectory: true)
         try? FileManager.default.createDirectory(at: base,
                                                   withIntermediateDirectories: true)
         return base.appendingPathComponent("filename-cache.json")

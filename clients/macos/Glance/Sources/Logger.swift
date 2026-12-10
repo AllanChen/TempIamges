@@ -20,6 +20,10 @@ enum LogLevel: String, CaseIterable {
 
 /// Coarse product metadata only: no hostname, serial number, account, paths or media.
 enum ClientEnvironment {
+    static let isDevelopmentApp = Bundle.main.bundleIdentifier == "com.glance.app.dev"
+    static let appName = isDevelopmentApp ? "Glance Dev" : "Glance"
+    static let urlScheme = isDevelopmentApp ? "glance-dev" : "glance"
+
     static var buildChannel: String {
         #if DEBUG
         return "debug"
@@ -64,7 +68,7 @@ final class Logger {
 
         let fileManager = FileManager.default
         let appSupportURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Glance", isDirectory: true)
+            .appendingPathComponent(ClientEnvironment.appName, isDirectory: true)
 
         if let supportURL = appSupportURL {
             do {
@@ -76,11 +80,11 @@ final class Logger {
                     fileManager.createFile(atPath: logURL.path, contents: nil, attributes: nil)
                 }
             } catch {
-                self.logFileURL = URL(fileURLWithPath: "/tmp/glance.log")
+                self.logFileURL = URL(fileURLWithPath: ClientEnvironment.isDevelopmentApp ? "/tmp/glance-dev.log" : "/tmp/glance.log")
                 os_log("Logger init failed, using fallback: %{public}@", log: osLog, type: .error, error.localizedDescription)
             }
         } else {
-            self.logFileURL = URL(fileURLWithPath: "/tmp/glance.log")
+            self.logFileURL = URL(fileURLWithPath: ClientEnvironment.isDevelopmentApp ? "/tmp/glance-dev.log" : "/tmp/glance.log")
             os_log("Could not get app support URL, using fallback", log: osLog, type: .error)
         }
 
