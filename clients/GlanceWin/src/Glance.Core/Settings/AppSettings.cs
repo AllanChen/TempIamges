@@ -19,8 +19,16 @@ public sealed record Hotkey(HotkeyModifiers Modifiers, int VirtualKey)
 {
     public const int VkQ = 0x51;
 
-    /// <summary>Windows default. macOS uses Option+Space, but Alt+Space is the window system menu.</summary>
-    public static Hotkey Default { get; } = new(HotkeyModifiers.Alt, VkQ);
+    public const int VkK = 0x4B;
+
+    /// <summary>
+    /// Windows default: Alt+Q (macOS uses Option+Space, but Alt+Space is the window system menu).
+    /// A development build defaults to Ctrl+Alt+K, as on macOS, so it doesn't compete with an
+    /// installed Glance for the same hotkey.
+    /// </summary>
+    public static Hotkey Default => ClientEnvironment.IsDevelopmentApp
+        ? new(HotkeyModifiers.Control | HotkeyModifiers.Alt, VkK)
+        : new(HotkeyModifiers.Alt, VkQ);
 
     [JsonIgnore]
     public bool IsValid => Modifiers != HotkeyModifiers.None && VirtualKey is > 0 and < 0xFF;

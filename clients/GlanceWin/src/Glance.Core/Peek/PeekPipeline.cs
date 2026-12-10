@@ -89,19 +89,19 @@ public sealed class PeekPipeline
         if (!detection.NeedsSearch) return items;
 
         var searches = detection.UnresolvedTokens
-            .Select(t => _resolver.ResolveAsync(t, cancellationToken: cancellationToken))
+            .Select(t => _resolver.ResolveSelectionAsync(t, cancellationToken))
             .ToList();
-        var results = await Task.WhenAll(searches);
+        var results = (await Task.WhenAll(searches)).Select(r => r.Matches).ToList();
         cancellationToken.ThrowIfCancellationRequested();
 
         var seen = new HashSet<string>(items.Select(i => i.Path.Key), StringComparer.Ordinal);
         var budget = Math.Max(0, MaxItems - items.Count);
-        var cursors = new int[results.Length];
+        var cursors = new int[results.Count];
         var advanced = true;
         while (budget > 0 && advanced)
         {
             advanced = false;
-            for (var i = 0; i < results.Length && budget > 0; i++)
+            for (var i = 0; i < results.Count && budget > 0; i++)
             {
                 if (cursors[i] >= results[i].Count) continue;
                 var match = results[i][cursors[i]++];

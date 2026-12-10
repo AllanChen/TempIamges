@@ -6,9 +6,12 @@ namespace Glance.Core;
 /// </summary>
 public sealed class AppPaths
 {
-    public static AppPaths Default { get; } = new(
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Glance"),
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Glance"));
+    private static AppPaths? _default;
+
+    /// <summary>"Glance", or "Glance Dev" for a development build (<see cref="ClientEnvironment"/>).</summary>
+    public static AppPaths Default => _default ??= new(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ClientEnvironment.AppName),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), ClientEnvironment.AppName));
 
     public AppPaths(string dataDirectory, string cacheDirectory)
     {

@@ -59,22 +59,53 @@ public static class FileKinds
 
     public static readonly IReadOnlySet<string> Pdf = Set("pdf");
 
-    /// <summary>Known files with no inline preview: shown as a file card (open / show in folder).</summary>
-    public static readonly IReadOnlySet<string> Other = Set(
-        // Documents
-        "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-        "pages", "numbers", "key", "odt", "ods", "odp", "rtf",
-        "epub", "mobi",
-        // Design project formats that aren't directly image-decodable
-        "sketch", "fig", "xd", "indd", "afdesign",
-        // Audio
-        "mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "aiff",
-        // Archives / disk images
-        "zip", "tar", "gz", "tgz", "bz2", "7z", "rar", "dmg", "iso",
-        // Binaries / installers
-        "exe", "app", "deb", "rpm", "pkg", "msi", "msix", "appimage",
-        // Fonts
-        "ttf", "otf", "woff", "woff2");
+    /// <summary>
+    /// File-type artwork by extension (macOS <c>FileFormatArtwork</c>, ec38f5c). Detection and the
+    /// icon lookup share this table, so every format with artwork is also recognized in text.
+    /// The names are the SVGs in <c>Glance.App/Assets/FileTypes</c>.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<string, string> Artwork = BuildArtwork(
+        ("FileWord", ["doc", "docx", "docm", "dot", "dotx", "dotm"]),
+        ("FileExcel", ["xls", "xlsx", "xlsm", "xlsb", "xlt", "xltx", "xltm"]),
+        ("FilePowerPoint", ["ppt", "pptx", "pptm", "pps", "ppsx", "potx"]),
+        ("FileOneNote", ["one", "onepkg"]),
+        ("FilePhotoshop", ["psd", "psb"]),
+        ("FileIllustrator", ["ai", "ait"]),
+        ("FileInDesign", ["indd", "indt", "idml"]),
+        ("FileXD", ["xd"]),
+        ("FileFigma", ["fig"]),
+        ("FileSketch", ["sketch"]),
+        ("FileBlender", ["blend", "blend1"]),
+        ("FileAffinityDesigner", ["afdesign"]),
+        ("FileAffinityPhoto", ["afphoto"]),
+        ("FileAffinityPublisher", ["afpub"]),
+        ("FileDocument", ["pages", "odt", "rtf"]),
+        ("FilePresentation", ["key", "odp"]),
+        ("FileTable", ["numbers", "ods", "csv", "tsv"]),
+        ("FileAudio", ["mp3", "m4a", "wav", "flac", "aac", "ogg", "opus", "aiff"]),
+        ("FileArchive", ["zip", "tar", "gz", "tgz", "bz2", "7z", "rar", "xz"]),
+        ("FileBook", ["epub", "mobi"]),
+        ("FileFont", ["ttf", "otf", "woff", "woff2"]),
+        // "msix" is a Windows addition.
+        ("FileInstaller", ["dmg", "iso", "exe", "app", "deb", "rpm", "pkg", "msi", "msix", "appimage"]));
+
+    /// <summary>Artwork for files without a more specific one.</summary>
+    public const string GenericArtwork = "FileGlance";
+
+    /// <summary>
+    /// Known files with no inline preview: shown as a file card (open / show in folder).
+    /// Image, text and the other previewable kinds take priority during classification.
+    /// </summary>
+    public static readonly IReadOnlySet<string> Other = new HashSet<string>(Artwork.Keys, StringComparer.OrdinalIgnoreCase);
+
+    private static Dictionary<string, string> BuildArtwork(params (string Name, string[] Extensions)[] groups)
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, extensions) in groups)
+            foreach (var extension in extensions)
+                map[extension] = name;
+        return map;
+    }
 
     /// <summary>Every extension the local-path regexes accept.</summary>
     public static readonly IReadOnlySet<string> AllLocal =

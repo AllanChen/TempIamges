@@ -31,7 +31,9 @@ SOLUTION = ROOT / "Glance.slnx"
 EXE_NAME = "Glance.exe"
 TFM = "net10.0-windows10.0.19041.0"
 RID = "win-x64"
+# A Debug build runs as "Glance Dev" with its own data folder (Glance.Core/ClientEnvironment.cs).
 APP_LOG = Path(os.environ.get("APPDATA", "")) / "Glance" / "app.log"
+DEV_APP_LOG = Path(os.environ.get("APPDATA", "")) / "Glance Dev" / "app.log"
 RUN_LOG = ROOT / "run.log"
 CONSOLE_ENCODING = locale.getpreferredencoding(False) or "utf-8"
 
@@ -74,10 +76,19 @@ def run(cmd: list[str], check: bool = True) -> int:
 
 
 def glance_pids() -> list[str]:
-    result = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE_NAME}", "/FO", "CSV", "/NH"],
+    """PIDs of Glance.exe started from this checkout. An installed Glance is left running."""
+    script = ("Get-CimInstance Win32_Process -Filter \"Name='" + EXE_NAME + "'\" | "
+              "ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)\" }")
+    result = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
                             capture_output=True)
     text = result.stdout.decode(CONSOLE_ENCODING, errors="replace")
-    return re.findall(rf'^"{re.escape(EXE_NAME)}","(\d+)"', text, flags=re.MULTILINE | re.IGNORECASE)
+    root = str(ROOT).lower().rstrip("\\") + "\\"
+    pids = []
+    for line in text.splitlines():
+        pid, _, path = line.strip().partition("|")
+        if pid.isdigit() and path.lower().startswith(root):
+            pids.append(pid)
+    return pids
 
 
 def check_environment() -> None:
@@ -99,10 +110,13 @@ def stop_running_glance() -> None:
     step(f"Stopping running {EXE_NAME}")
     pids = glance_pids()
     if not pids:
-        out("Glance is not running.")
+        out("No Glance from this checkout is running.")
         return
     out(f"Found {EXE_NAME} PID(s): {', '.join(pids)}")
-    result = subprocess.run(["taskkill", "/IM", EXE_NAME, "/F", "/T"], capture_output=True)
+    command = ["taskkill", "/F", "/T"]
+    for pid in pids:
+        command += ["/PID", pid]
+    result = subprocess.run(command, capture_output=True)
     out((result.stdout + result.stderr).decode(CONSOLE_ENCODING, errors="replace").strip())
     for _ in range(50):
         if not glance_pids():
@@ -142,17 +156,19 @@ def build(configuration: str) -> Path:
     return exe
 
 
-def launch(exe: Path) -> None:
+def launch(exe: Path, configuration: str) -> None:
     step(f"Launching {exe.name}")
-    log_size = APP_LOG.stat().st_size if APP_LOG.exists() else 0
+    development = configuration == "Debug"
+    app_log = DEV_APP_LOG if development else APP_LOG
+    log_size = app_log.stat().st_size if app_log.exists() else 0
     flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP  # type: ignore[attr-defined]
     subprocess.Popen([str(exe)], cwd=exe.parent, creationflags=flags, close_fds=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     time.sleep(3)
     new_log = ""
-    if APP_LOG.exists():
-        with open(APP_LOG, "rb") as f:
+    if app_log.exists():
+        with open(app_log, "rb") as f:
             f.seek(log_size)
             new_log = f.read().decode("utf-8", errors="replace")
     if new_log.strip():
@@ -165,8 +181,12 @@ def launch(exe: Path) -> None:
     if "[ERROR]" in new_log:
         out("\n[run.py] Glance is running but logged errors (above).")
     else:
-        out("\nGlance is running. It has no main window: look for its icon in the notification")
-        out("area (bottom-right of the taskbar; click ^ if hidden). Select a path/URL and press Alt+Q.")
+        name = "Glance Dev" if development else "Glance"
+        hotkey = "Ctrl+Alt+K" if development else "Alt+Q"
+        out(f"\n{name} is running. It has no main window: look for its icon in the notification")
+        out("area (bottom-right of the taskbar; click ^ if hidden" + (", the one with a dot" if development else "") + ").")
+        out(f"Select a path/URL and press {hotkey} (the default; Preferences may have changed it).")
+        out(f"Log: {app_log}")
 
 
 def main() -> None:
@@ -190,7 +210,7 @@ def main() -> None:
     tests_ok = run_tests(configuration) if args.test else True
     exe = build(configuration)
     if not args.no_launch:
-        launch(exe)
+        launch(exe, configuration)
     if not tests_ok:
         out("\n[run.py] Reminder: unit tests failed.")
     out(f"\nDone. Output saved to {RUN_LOG}")

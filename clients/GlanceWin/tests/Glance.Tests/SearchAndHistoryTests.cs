@@ -93,6 +93,43 @@ public sealed class SearchAndHistoryTests : IDisposable
     }
 
     [Fact]
+    public void SearchTermsKeepSpacesInsideTheRemainder()
+    {
+        // macOS ec38f5c.
+        Assert.Equal(["notes.md"], FileNameResolver.SearchTerms("notes.md"));
+        Assert.Equal(["75481 SCRIPT.md", "SCRIPT.md"], FileNameResolver.SearchTerms("75481 SCRIPT.md"));
+        Assert.Equal(["Read Team  Notes.md", "Team  Notes.md", "Notes.md"], FileNameResolver.SearchTerms("Read Team  Notes.md"));
+        Assert.Equal([@"my docs\a b.md"], FileNameResolver.SearchTerms(@"my docs\a b.md"));
+        Assert.Equal(["two words"], FileNameResolver.SearchTerms("two words"));
+    }
+
+    [Fact]
+    public async Task SelectionFallsBackToShorterTermsOnlyWhenTheLongerOnesFindNothing()
+    {
+        var home = Path.Combine(_dir, "home");
+        var desktop = Directory.CreateDirectory(Path.Combine(home, "Desktop")).FullName;
+        foreach (var name in new[] { "Team  Notes.md", "Notes.md", "my photo.png", "photo.png" })
+            await File.WriteAllBytesAsync(Path.Combine(desktop, name), [1]);
+
+        var env = new ResolverEnvironment(home, desktop, Path.Combine(home, "Documents"), Path.Combine(home, "Downloads"), []);
+        var resolver = new FileNameResolver(env, new FilenameCache(Path.Combine(_dir, "c.json")), index: null);
+
+        var whole = await resolver.ResolveSelectionAsync("my photo.png");
+        Assert.Equal("my photo.png", whole.Term);
+        Assert.Equal("my photo.png", Path.GetFileName(Assert.Single(whole.Matches).Path));
+
+        var remainder = await resolver.ResolveSelectionAsync("Read Team  Notes.md");
+        Assert.Equal("Team  Notes.md", remainder.Term);
+        Assert.Equal("Team  Notes.md", Path.GetFileName(Assert.Single(remainder.Matches).Path));
+
+        var last = await resolver.ResolveSelectionAsync("please open photo.png");
+        Assert.Equal("photo.png", last.Term);
+        Assert.Equal("photo.png", Path.GetFileName(Assert.Single(last.Matches).Path));
+
+        Assert.Empty((await resolver.ResolveSelectionAsync("no such file.png")).Matches);
+    }
+
+    [Fact]
     public async Task ResolverFallsBackToCopyVariantsOnlyWithoutExactMatch()
     {
         var home = Path.Combine(_dir, "home");

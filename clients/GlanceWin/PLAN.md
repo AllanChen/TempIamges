@@ -257,6 +257,34 @@ clients/GlanceWin/
   doesn't apply (Windows uses a regular hotkey). Also fixed independently: a dot inside a name
   ("x.Remove Objects.png") no longer cuts a rooted path short.
 
+- 2026-12-10, macOS `ec38f5c` ("Improve macOS file search and previews and isolate development builds"):
+  - Ported: selected names fall back to shorter search terms — whole name, name without its first
+    word, last word — and a shorter term only counts when the longer ones find nothing
+    (`FileNameResolver.SearchTerms` / `ResolveSelectionAsync`; the detector no longer splits phrases).
+    The terms are searched at the same time instead of one after another, so a fallback adds no wait.
+  - Ported: a selection that is exactly the path of an existing file is detected even when its
+    format is unknown (`PathDetector.ExactExistingFile`; rooted paths and `file://` only).
+  - Ported: the `FileFormatArtwork` extension table (`FileKinds.Artwork`, adds docm / xlsm / pptm,
+    OneNote, idml, blend, afphoto / afpub, xz …) and the 23 file-type SVGs, embedded from the macOS
+    asset catalog and drawn by `Platform/FileTypeArtwork` (a small SVG-subset renderer, no new
+    package). Files without a preview show the artwork; a local `.exe` keeps its own icon, as `.app`
+    does on macOS. `FileIconCredits.txt` ships next to `Glance.exe`.
+  - Ported: Video Inspect reveals the active video only (the active side when comparing).
+  - Windows-only, same area: a selected `dir` / `ls -l` row yields the file name without the size
+    column (`PathDetector.ListingRowName`).
+  - Already true on Windows: results merged without duplicates, thread-safe result snapshot, a new
+    Peek cancelling a fade-out, reveal offered for every local item and never for a search state.
+  - Not applicable: Finder focus hand-off, `ASWebAuthenticationSession`, the Peek · Mini panel
+    changes (Windows Peek is the `PreviewPanel` port).
+  - Not ported: nearby lookups in the source app's folder (Windows has no `contextDirectories`
+    yet), documents editable inside a multi-file Peek (`FileContentView`; the Windows Peek never
+    takes focus, documents open in the content viewer).
+  - Ported: a development (Debug) build is **Glance Dev** (`Core/ClientEnvironment`): own data
+    folders, single-instance name and autostart entry, Ctrl+Alt+K by default, a dot on the tray
+    icon and "DEV" in its tooltip. Unlike macOS it has no URL scheme of its own — nothing sends
+    `glance-dev://` — so it leaves `glance://` to the installed app, offers email-code sign-in
+    only, and its payment window checks the order itself. `run.py` stops only this checkout's copy.
+
 ## Open items
 
 - Light palette in `Tokens.xaml` is derived from the dark Figma tokens — needs user approval. macOS now ships an

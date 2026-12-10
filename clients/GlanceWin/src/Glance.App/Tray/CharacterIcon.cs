@@ -35,6 +35,9 @@ internal static class CharacterIcon
             var brush = new SolidColorBrush(TaskbarIsLight() ? GlyphOnLightTaskbar : GlyphOnDarkTaskbar);
             brush.Freeze();
             dc.DrawGeometry(brush, null, Shape(state));
+            // Development build: a dot in the corner tells its icon from the installed Glance's.
+            if (Glance.Core.ClientEnvironment.IsDevelopmentApp)
+                dc.DrawEllipse(Theme.Ui.Brush("AccentBrush"), null, new System.Windows.Point(14.5, 14.5), 3.5, 3.5);
             dc.Pop();
             dc.Pop();
         }

@@ -21,6 +21,13 @@ python clients/GlanceWin/run.py --clean    # wipe bin/obj first
 python clients/GlanceWin/run.py --no-launch
 ```
 
+A Debug build runs as **Glance Dev**, next to an installed Glance: its own tray icon (with a
+dot; the tooltip starts with "DEV"), its own data in `%APPDATA%\Glance Dev\` and
+`%LOCALAPPDATA%\Glance Dev\`, and **Ctrl+Alt+K** as the default hotkey. It doesn't register
+`glance://`, so Google sign-in stays with the installed app — sign in to Glance Dev with an email
+code. `run.py` only stops and restarts the Glance built from this checkout. A Release build
+(`--release`, or a packaged one) is plain Glance.
+
 ## Using Peek
 
 Select text containing a path, URL or filename in any app and press **Alt+Q**
@@ -85,3 +92,5 @@ Clicking a video opens **Video Inspect** with the other videos of that Peek:
 | `Downloads\Glance\` | Widget results |
 | `%LOCALAPPDATA%\Glance\` | Rebuildable caches (incl. `WebView2\` and `WebView2Video\` browser profiles) |
 | `%TEMP%\Glance\Images\` | Pasted / Base64 images opened in Image Inspect |
+
+A Debug build (Glance Dev) uses `%APPDATA%\Glance Dev\` and `%LOCALAPPDATA%\Glance Dev\` instead.

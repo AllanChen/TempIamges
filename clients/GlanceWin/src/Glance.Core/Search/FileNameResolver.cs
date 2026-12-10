@@ -102,6 +102,41 @@ public sealed class FileNameResolver
         _index = index;
     }
 
+    /// <summary>
+    /// What to search for a selected name, best first (macOS <c>searchTerms</c>, ec38f5c): the
+    /// whole name, then the name without its first word — spaces inside the rest are kept
+    /// ("Read Team  Notes.md" → "Team  Notes.md") — then the last word for longer prose.
+    /// </summary>
+    public static IReadOnlyList<string> SearchTerms(string token)
+    {
+        if (token.IndexOfAny(['/', '\\']) >= 0 || Path.GetExtension(token).Length <= 1) return [token];
+        var words = token.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length < 2) return [token];
+        var trimmed = token.TrimStart();
+        var remainder = trimmed[words[0].Length..].TrimStart();
+        return words.Length == 2 ? [token, remainder] : [token, remainder, words[^1]];
+    }
+
+    /// <summary>
+    /// Resolves a selected name through its <see cref="SearchTerms"/>: the first term with any
+    /// match wins, and the term that matched is returned with its matches. The terms are
+    /// searched at the same time, so a fallback costs no extra wait.
+    /// </summary>
+    public async Task<(string Term, IReadOnlyList<FileMatch> Matches)> ResolveSelectionAsync(string token,
+        CancellationToken cancellationToken = default)
+    {
+        var terms = SearchTerms(token);
+        var searches = terms.Select(term => ResolveAsync(term, cancellationToken: cancellationToken)).ToList();
+        for (var i = 0; i < terms.Count; i++)
+        {
+            var matches = await searches[i];
+            if (matches.Count == 0 && i + 1 < terms.Count) continue;
+            if (i > 0) Log.Info($"FileNameResolver: '{Log.Redact(token)}' matched by fallback term {i + 1} of {terms.Count}");
+            return (terms[i], matches);
+        }
+        return (token, []);
+    }
+
     public async Task<IReadOnlyList<FileMatch>> ResolveAsync(string token, int limit = 24,
         TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {

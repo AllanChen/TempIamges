@@ -251,6 +251,12 @@ internal sealed class AccountWindow : Window
 
     private void StartGoogle()
     {
+        if (Glance.Core.ClientEnvironment.IsDevelopmentApp)
+        {
+            // The server returns Google sign-in through glance://, which belongs to the installed Glance.
+            SetError("Google sign-in returns to the installed Glance. In Glance Dev, sign in with an email code below.", info: true);
+            return;
+        }
         var url = _services.Auth.BeginGoogleSignIn();
         Log.Info("Account: opening Google sign-in in the browser");
         ShellActions.Open(url.AbsoluteUri);

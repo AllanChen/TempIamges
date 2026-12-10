@@ -70,7 +70,7 @@ public sealed class PathDetector
 
     private readonly IFileProbe _fs;
     private readonly Regex _http, _bareDomain, _fileUrl, _drive, _unc, _env, _home, _posix, _relative;
-    private readonly Regex _bareFile, _bareNoExt, _extTail;
+    private readonly Regex _bareFile, _bareNoExt, _extTail, _listingRow;
     private readonly Regex _driveFolder, _uncFolder, _homeFolder, _envFolder;
 
     public PathDetector(IFileProbe? probe = null)
@@ -96,6 +96,11 @@ public sealed class PathDetector
         _extTail = Make(@"\.(?i:" + ext + @")(?![\p{L}\p{N}])");
         _bareNoExt = Make(@"(?<![\p{L}\p{N}_./\\~:%-])[\p{L}\p{N}_][\p{L}\p{N}_\-]{2,29}(?![\p{L}\p{N}])");
 
+        // A row of PowerShell / cmd "dir" (… time, size, name) or of "ls -l" for an older file
+        // (mode … month, day, year, name). PowerShell folder rows ("d----") have no size column.
+        _listingRow = Make(@"^(?:(?![ \t]*d[-a-z]{4,5}[ \t])(?:.*[ \t])?\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?[ \t]+\d[\d,.]*"
+                           + @"|[ \t]*[-dlbcps][-rwxsStT]{9}\S*[ \t].*[ \t]\S{1,5}[ \t]+\d{1,2}[ \t]+\d{4})[ \t]+(?<name>\S.*)$");
+
         _driveFolder = Make(@"(?<![\p{L}\p{N}_])[A-Za-z]:\\[^""'<>|*?,\n\r\t]*");
         _uncFolder = Make(@"(?<![\p{L}\p{N}_\\])\\\\[^\\/\s""'<>|*?,]+\\[^""'<>|*?,\n\r\t]*");
         _homeFolder = Make(@"(?<![\p{L}\p{N}_])~[\\/][^""'<>|*?,\n\r\t]*");
@@ -114,6 +119,7 @@ public sealed class PathDetector
 
         try
         {
+            if (ExactExistingFile(trimmed) is { } exact) return [exact];
             var results = CollectAll(trimmed);
             if (results.Count == 0)
             {
@@ -129,6 +135,26 @@ public sealed class PathDetector
             Log.Warning("PathDetector: regex timed out; selection ignored");
             return [];
         }
+    }
+
+    /// <summary>
+    /// A selection that is exactly the path of an existing file is recognized even when its
+    /// format is unknown (macOS ec38f5c). Guesses from longer text stay on the stricter path.
+    /// </summary>
+    private DetectedPath? ExactExistingFile(string trimmed)
+    {
+        var candidate = trimmed.Trim('"');
+        if (candidate.Any(char.IsControl) || candidate.Length == 0 || !IsRooted(candidate)
+            || FileKinds.AllLocal.Contains(FileKinds.ExtensionOf(candidate))) return null;
+
+        string? local;
+        if (candidate.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            local = Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.IsFile ? uri.LocalPath : null;
+        else
+            local = ToLocalPath(candidate);
+        if (local is null || local.Contains("..") || !_fs.FileExists(local)) return null;
+        Log.Info($"PathDetector: exact file '{Log.Redact(local)}'");
+        return new DetectedPath(DetectedKind.LocalOther, local);
     }
 
     /// <summary>Classifies an existing local path (used to rehydrate search results).</summary>
@@ -251,12 +277,11 @@ public sealed class PathDetector
             // only the target counts (macOS 7f399a7).
             if (m.Length > name.Length && fileNameAt.TryGetValue(m.Index + m.Length, out var target)
                 && target.Equals(name.Value, StringComparison.OrdinalIgnoreCase)) continue;
-            foreach (var token in BareVariants(name.Value))
-            {
-                if (bareCount >= MaxBareCandidates || !seen.Add(token)) continue;
-                results.Add(new DetectedPath(DetectedKind.UnresolvedFilename, token));
-                bareCount++;
-            }
+            // Shorter forms of a phrase ("see my photo.png") are the resolver's fallback terms.
+            var token = ListingRowName(text, name) ?? name.Value;
+            if (!seen.Add(token)) continue;
+            results.Add(new DetectedPath(DetectedKind.UnresolvedFilename, token));
+            bareCount++;
         }
 
         if (results.Count == 0)
@@ -275,16 +300,15 @@ public sealed class PathDetector
     }
 
     /// <summary>
-    /// The bare-filename regex allows spaces ("Project Access Guide.pdf"), so "see my photo.png"
-    /// matches as a whole. Search both the whole phrase and its last word.
+    /// The file name when <paramref name="name"/> ends a directory-listing row. The bare-filename
+    /// regex allows spaces, so the size column of a selected <c>dir</c> row is matched as part of
+    /// the name ("75481 SCRIPT.md", or "481 SCRIPT.md" after a thousands separator).
     /// </summary>
-    private static IEnumerable<string> BareVariants(string token)
+    private string? ListingRowName(string text, Group name)
     {
-        yield return token;
-        var space = token.LastIndexOf(' ');
-        if (space < 0) yield break;
-        var last = token[(space + 1)..];
-        if (last.LastIndexOf('.') >= 2) yield return last;
+        var lineStart = name.Index == 0 ? 0 : text.LastIndexOfAny(['\n', '\r'], name.Index - 1) + 1;
+        var row = _listingRow.Match(text[lineStart..(name.Index + name.Length)]);
+        return row.Success ? row.Groups["name"].Value : null;
     }
 
     private IEnumerable<Hit> FolderHits(string text)

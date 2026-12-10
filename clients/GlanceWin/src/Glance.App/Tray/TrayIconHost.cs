@@ -41,7 +41,7 @@ internal sealed class TrayIconHost : IDisposable
         _settings = settings;
         _paths = paths;
         _menu = BuildMenu();
-        _icon = new TrayIcon("Glance");
+        _icon = new TrayIcon(ClientEnvironment.AppName);
         _icon.LeftClicked += (_, _) => OnLeftClick();
         _icon.RightClicked += (_, _) => OpenMenu();
         _animation.Tick += (_, _) => NextFrame();
@@ -96,10 +96,12 @@ internal sealed class TrayIconHost : IDisposable
     {
         var current = _settings.Current;
         var hotkey = current.Hotkey.DisplayText;
-        _icon.ToolTip = !current.PeekEnabled ? L.T("Glance, Peek off")
+        var tip = !current.PeekEnabled ? L.T("Glance, Peek off")
             : !_hotkeyRegistered ? L.F("Hotkey %@ is used by another app", hotkey)
             : IsTaskRunning ? L.T("Glance, Widget task running")
             : $"Glance — {hotkey}";
+        // The development build's icon also carries a dot (CharacterIcon), like the macOS "DEV" mark.
+        _icon.ToolTip = ClientEnvironment.IsDevelopmentApp ? "DEV · " + tip : tip;
         UpdateIcon();
     }
 

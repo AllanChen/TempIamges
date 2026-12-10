@@ -96,6 +96,11 @@ internal sealed class ImageLoader
     private static async Task<LoadedMedia> LoadFileIcon(MediaInfo info)
     {
         long? size = info.IsLocal && info.Kind != MediaKind.Folder ? TryFileSize(info.Location) : null;
+        // macOS ec38f5c: files without a preview show the shared file-type artwork. A program keeps
+        // its own icon (macOS does the same for .app bundles).
+        var isProgram = info.IsLocal && info.Extension == "exe";
+        if (info.Kind == MediaKind.Other && !isProgram && Artwork(info) is { } artwork)
+            return new LoadedMedia(info with { FileSize = size }, artwork, true, null);
         if (info.IsLocal)
         {
             var thumb = await ShellThumbnails.GetAsync(info.Location, 256);
@@ -104,9 +109,15 @@ internal sealed class ImageLoader
         return new LoadedMedia(info with { FileSize = size }, await IconFor(info), true, null);
     }
 
-    /// <summary>File-type icon by extension (works for remote and missing files).</summary>
+    /// <summary>File-type icon by extension (works for remote and missing files): shared artwork first, then the shell's icon.</summary>
     public static Task<ImageSource?> IconFor(MediaInfo info) =>
-        Task.Run<ImageSource?>(() => ShellThumbnails.IconForExtension(info.Kind == MediaKind.Folder ? "folder" : "." + info.Extension));
+        Task.Run(() => Artwork(info) ?? ShellThumbnails.IconForExtension(info.Kind == MediaKind.Folder ? "folder" : "." + info.Extension));
+
+    /// <summary>macOS <c>FileTypeIcon.artwork(for:)</c>: by extension, and the generic file for any other unknown file.</summary>
+    private static ImageSource? Artwork(MediaInfo info) =>
+        info.Kind is MediaKind.Folder or MediaKind.WebPage
+            ? null
+            : FileTypeArtwork.ForExtension(info.Extension, genericFallback: info.Kind == MediaKind.Other);
 
     private readonly record struct Decoded(BitmapSource Image, int Width, int Height);
 

@@ -25,8 +25,6 @@ namespace Glance.App;
 /// </summary>
 public partial class App : Application
 {
-    private const string AppId = "Glance.App";
-
     private SingleInstance? _instance;
     private SettingsStore? _settings;
     private TrayIconHost? _tray;
@@ -45,7 +43,11 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
-        _instance = SingleInstance.TryAcquire(AppId, e.Args);
+#if DEBUG
+        // macOS ec38f5c: a development build is "Glance Dev" and runs next to an installed Glance.
+        ClientEnvironment.UseDevelopmentIdentity();
+#endif
+        _instance = SingleInstance.TryAcquire(ClientEnvironment.InstanceId, e.Args);
         if (_instance is null)
         {
             // Another Glance is running and has received our arguments.
@@ -56,7 +58,7 @@ public partial class App : Application
         var paths = AppPaths.Default;
         paths.EnsureCreated();
         Log.Initialize(paths.LogFile);
-        Log.Info($"Glance {typeof(App).Assembly.GetName().Version} starting on {Environment.OSVersion}");
+        Log.Info($"{ClientEnvironment.AppName} {typeof(App).Assembly.GetName().Version} starting on {Environment.OSVersion}");
         InstallCrashLogging();
 
         _settings = new SettingsStore(paths.SettingsFile);
@@ -102,7 +104,10 @@ public partial class App : Application
         _tray.TaskCenterRequested += (_, _) => _widgets?.ShowTaskCenter();
         _account.Tasks.Completed += OnWidgetCompleted;
         // glance:// sign-in and payment returns (HKCU, no admin); registry writes stay off the UI thread.
-        if (Environment.ProcessPath is { } exe) _ = Task.Run(() => ProtocolRegistration.EnsureRegistered(exe));
+        // The links belong to the installed Glance: a development build doesn't claim them. It signs in
+        // with an email code, and its payment window checks the order by itself.
+        if (!ClientEnvironment.IsDevelopmentApp && Environment.ProcessPath is { } exe)
+            _ = Task.Run(() => ProtocolRegistration.EnsureRegistered(exe));
         _ = _account.StartAsync();
         _tray.PeekClipboardRequested += async (_, _) => await PeekClipboardAsync();
 

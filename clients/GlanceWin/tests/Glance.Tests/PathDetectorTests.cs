@@ -167,10 +167,67 @@ public sealed class PathDetectorTests
     }
 
     [Fact]
-    public void BareFilenameAlsoTriesLastWord()
+    public void BareFilenamePhraseStaysWhole()
     {
-        var hits = Detect("please open my photo.png");
-        Assert.Contains(hits, h => h is { Kind: DetectedKind.UnresolvedFilename, Value: "photo.png" });
+        // The shorter forms ("my photo.png", "photo.png") are FileNameResolver.SearchTerms' job (macOS ec38f5c).
+        var hit = Assert.Single(Detect("please open my photo.png"));
+        Assert.Equal(new DetectedPath(DetectedKind.UnresolvedFilename, "please open my photo.png"), hit);
+    }
+
+    [Theory]
+    [InlineData(@"C:\work\notes.xyz", @"C:\work\notes.xyz")]
+    [InlineData("\"C:\\work\\Makefile\"", @"C:\work\Makefile")]
+    [InlineData(@"~\notes.xyz", @"C:\Users\me\notes.xyz")]
+    [InlineData("file:///C:/work/notes.xyz", @"C:\work\notes.xyz")]
+    public void ExactExistingFileOfUnknownFormatIsDetected(string selection, string path)
+    {
+        // macOS ec38f5c: a fully selected existing file is identified even if its format is unknown.
+        var hit = Assert.Single(Detect(selection, path));
+        Assert.Equal(new DetectedPath(DetectedKind.LocalOther, path), hit);
+    }
+
+    [Fact]
+    public void UnknownFormatNeedsTheWholeSelectionAndAnExistingFile()
+    {
+        Assert.DoesNotContain(Detect(@"C:\work\notes.xyz"), h => h.IsResolved);
+        Assert.DoesNotContain(Detect(@"see C:\work\notes.xyz", @"C:\work\notes.xyz"), h => h.Kind == DetectedKind.LocalOther);
+    }
+
+    [Theory]
+    [InlineData("report.docm")]
+    [InlineData("scene.blend")]
+    [InlineData("layout.idml")]
+    [InlineData("backup.xz")]
+    public void FormatsWithArtworkAreRecognized(string name)
+    {
+        Assert.Equal(DetectedKind.LocalOther, Assert.Single(Detect(@"C:\work\" + name, @"C:\work\" + name)).Kind);
+    }
+
+    [Theory]
+    [InlineData("-a----         2026/12/7     17:37          75481 SCRIPT-v2-ZH.md")]   // PowerShell dir
+    [InlineData("-a----         12/7/2026   5:37 PM          75481 SCRIPT-v2-ZH.md")]
+    [InlineData("2026/12/07  17:37            75,481 SCRIPT-v2-ZH.md")]                 // cmd dir
+    [InlineData("-rw-r--r-- 1 yun 197615 75481 Dec  7  2025 SCRIPT-v2-ZH.md")]          // ls -l, older file
+    [InlineData("-rw-r--r-- 1 yun 197615 75481 2026-12-07 17:37 SCRIPT-v2-ZH.md")]      // ls -l --time-style=long-iso
+    public void DirectoryListingRowYieldsOnlyTheFileName(string row)
+    {
+        var hit = Assert.Single(Detect(row));
+        Assert.Equal(new DetectedPath(DetectedKind.UnresolvedFilename, "SCRIPT-v2-ZH.md"), hit);
+    }
+
+    [Fact]
+    public void DirectoryListingRowsKeepNamesWithSpacesAndDigits()
+    {
+        var hits = Detect("-a----  2026/12/7  17:37  75481 01 My Script.md\r\n-a----  2026/12/7  17:20  28741 SCRIPT-ZH.md");
+        Assert.Equal(["01 My Script.md", "SCRIPT-ZH.md"], hits.Select(h => h.Value));
+    }
+
+    [Fact]
+    public void LeadingNumberOutsideListingStaysInTheName()
+    {
+        Assert.Equal("01 Intro.mp4", Detect("01 Intro.mp4")[0].Value);
+        // A PowerShell folder row has no size column to drop.
+        Assert.Equal("01 Intro.mp4", Detect("d-----  2026/12/7  17:20  01 Intro.mp4")[0].Value);
     }
 
     [Fact]

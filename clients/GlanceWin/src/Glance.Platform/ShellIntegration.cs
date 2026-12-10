@@ -12,7 +12,8 @@ public static class Autostart
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    private const string ValueName = "Glance";
+    /// <summary>A development build keeps its own entry and leaves the installed Glance's alone.</summary>
+    private static string ValueName => Glance.Core.ClientEnvironment.AppName;
 
     public static bool IsEnabled(string exePath)
     {

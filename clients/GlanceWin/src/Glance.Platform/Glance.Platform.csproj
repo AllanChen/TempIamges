@@ -16,6 +16,10 @@
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- File-type artwork, shared with macOS as-is (FileTypeArtwork draws the SVGs). -->
+    <EmbeddedResource Include="..\..\..\macos\Glance\Resources\Assets.xcassets\FileTypes\**\icon.svg" LogicalName="Glance.FileTypes.%(RecursiveDir)icon.svg" Link="FileTypes\%(RecursiveDir)icon.svg" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Glance.Tests" />
   </ItemGroup>
 </Project>

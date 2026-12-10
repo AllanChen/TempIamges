@@ -789,7 +789,8 @@ internal sealed class VideoWindow : Window
         menu.Items.Add(new Separator());
         menu.Items.Add(Item(L.T("Replay"), Replay, _panes.Count > 0));
         menu.Items.Add(Item(L.T("Capture frame"), () => _ = BeginCaptureAsync(), _panes.Any(p => p.IsReady), "Ctrl+Shift+X"));
-        var canReveal = s is not null && ActiveIndices.Any(i => s[i].IsLocal);
+        // macOS ec38f5c: reveal acts on the active video only (the active side when comparing).
+        var canReveal = s is not null && s[s.ActiveIndex].IsLocal;
         menu.Items.Add(Item(L.T("Reveal in File Explorer"), RevealActive, canReveal));
         menu.Items.Add(Item(L.T(_pinned ? "Unpin" : "Pin on Top"), TogglePin));
         _host.Widgets?.AddMenuItems(menu, "video", s is null ? null : s[s.ActiveIndex], this, message => _toast.Show(message, error: true));
@@ -800,7 +801,6 @@ internal sealed class VideoWindow : Window
     {
         if (_session is not { } s) return;
         var info = s[s.ActiveIndex];
-        if (!info.IsLocal) info = ActiveIndices.Select(i => s[i]).FirstOrDefault(i => i.IsLocal) ?? info;
         if (info.IsLocal) ShellActions.RevealInExplorer(info.Location);
     }
 
