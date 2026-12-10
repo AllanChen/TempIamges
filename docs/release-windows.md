@@ -1,5 +1,30 @@
 # Windows 客户端发行与官网下载按钮
 
+## 待办：Windows 1.1.9 的官网发布（2026-12-10，需要在 Mac 上完成）
+
+Windows 1.1.9 已打包、打标签（`windows-v1.1.9`）并上传，两个安装包可以直链下载；**官网的下载按钮和自动更新源仍是 0.1.1**，所以用户还收不到。Windows 版本号从这一版起跟随 macOS（0.1.2 → 1.1.9）。
+
+没能从 Windows 发布机完成的原因：
+
+- 正式站现在是 `website/ops` 分支构建的（Pages 部署记录来自 `efe500c`、`2029d9a`、`1fbc002`），它覆盖了 `main` 之前发布的内容。线上因此回到 Mac 1.1.6、Windows 0.1.1：`Glance-1.1.7.dmg` 和 `Glance-1.1.8.dmg` 返回 404，appcast 只有 1.1.6。
+- `main` 记录的是 Mac 1.1.8，发布脚本发现它和线上的 Mac 更新源不一致，拒绝发布。
+- `website/ops` 的 `build.py` 用 Gatekeeper 校验 Mac 安装包，只能在 macOS 上运行。
+
+在 Mac 上要做的（只改 Windows 的发行清单和安装页的快捷键文案，不动任何 Mac 文件）：
+
+```sh
+git fetch origin
+git switch website/ops
+git merge --ff-only origin/website/windows-1.1.9
+# 然后按 website/ops 上 website/static/README.md 的方式构建并发布
+```
+
+发布后核对：`/download/windows` 跳转到 `Glance-1.1.9-win-x64-Setup.exe`，`/download/windows-zip` 跳转到 `Glance-1.1.9-win-x64.zip`，`/updates/windows.json` 的 `version` 是 `1.1.9`。已安装的 Windows 版会据此自动更新。
+
+还需要有人决定的事：把 `website/ops` 和 `main` 合成一条发布线，并重新发布 Mac 1.1.8。在那之前，任何不含 `website/windows-1.1.9` 这个提交的 `website/ops` 发布都会让 Windows 回到 0.1.1。此前的 `windows-v0.1.3` 标签和安装包没有被任何地方引用。
+
+完成后删除本节。
+
 ## 独立发布脚本
 
 在 Windows x64 发布机的仓库根目录执行：
