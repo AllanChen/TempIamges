@@ -1183,6 +1183,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
 enum ContentChrome {
     static let titlebarHeight: CGFloat = 44
     static let statusHeight: CGFloat = 32
+    static let tabPaper = PanelStyle.themed(PanelStyle.hex(0x201F1E), PanelStyle.hex(0xFFFEFC))
     static let findBarSize = NSSize(width: 254, height: 40)
     /// Figma find card: 24 pt from the right edge, 56 pt below the window top.
     static let findBarRight: CGFloat = 24
@@ -1405,6 +1406,8 @@ final class ContentTitlebarView: NSView {
 
 /// Figma `segmented`: an ink/2 well (radius 6) holding 23 pt segments.
 final class ContentSegmentGroup: NSView {
+    var drawsWell = true { didSet { applyTheme() } }
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -1427,7 +1430,7 @@ final class ContentSegmentGroup: NSView {
     }
 
     func applyTheme() {
-        layer?.backgroundColor = PanelStyle.resolvedCG(ContentChrome.card)
+        layer?.backgroundColor = drawsWell ? PanelStyle.resolvedCG(ContentChrome.card) : nil
     }
 }
 

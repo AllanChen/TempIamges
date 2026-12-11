@@ -4,61 +4,15 @@
 
 Glance 的核心能力是通过文件名或部分文本快速定位文件。本规则定义了搜索策略、优先级和优化参数，确保搜索**快**且**准**。
 
-## 搜索层级（从上到下，逐层回退）
+## macOS 查找顺序
 
-### Layer 1: 内存缓存（纳秒级）
-- **机制**: LRU 缓存，最多 500 条
-- **命中条件**: 精确匹配 token（大小写不敏感）
-- **验证**: 返回前检查文件是否仍然存在
-- **持久化**: 缓存保存到 `~/Library/Application Support/Glance/filename-cache.json`
-- **策略**: 每次成功解析后写入，下次直接命中
+1. 在来源窗口或终端的目录中验证选中的名字。含目录的相对路径可以使用已验证的路径缓存。
+2. 查询补充文件名索引，命中后与最近目录中的同名文件合并。索引按搜索根目录保存，读取结果时重新检查文件。
+3. 在最近打开文件的 48 个目录、最多四层上级目录和常用项目目录直接检查候选路径。同时向 Spotlight 查询，并在本地卷并行遍历。选中 `Read Team Notes.md` 时，完整名、`Team Notes.md` 和 `Notes.md` 共用一次搜索。
+4. 精确名称优先，同名结果按来源目录距离、最近项目、常用目录和修改时间排序。裸文件名没有精确匹配时可返回 `clip (1).mp4` 等同扩展名副本；相对路径仍须匹配路径后缀。
+5. 多文件选择先显示已经找到的文件，后续结果追加至列表末尾。同一个文件名的结果一起显示。
 
-### Layer 2: 快速文件系统搜索（毫秒级）
-- **目标**: 在 0.5 秒内完成，最多遍历 20,000 个目录，最大深度 10
-- **策略 A - 直接候选路径**: 
-  - 尝试 `file://` 协议路径
-  - 尝试 `~/` 路径并展开
-  - 尝试绝对路径 `/`
-  - 在常见根目录下拼接相对路径：Desktop, Documents, Downloads, CWD, CWD 的父目录
-- **策略 B - 浅层目录遍历**:
-  - 优先搜索 Desktop, Documents, Downloads 的子目录（最大深度 1）
-  - 按目录修改时间排序（最新的优先）
-- **终止条件**: 找到匹配或超时
-
-### Layer 3: Spotlight (mdfind) + 深度搜索（亚秒级）
-当 Layer 2 未命中时，并行启动三个搜索：
-
-#### 3A: mdfind 精确匹配
-```bash
-mdfind -name "<basename>" -onlyin ~
-```
-- 使用文件名精确匹配
-- 仅在用户主目录搜索
-- 超时: 0.8 秒
-
-#### 3B: mdfind 模糊匹配 (case-insensitive, diacritic-insensitive)
-```bash
-mdfind 'kMDItemFSName == "<basename>"cd' -onlyin ~
-```
-- 忽略大小写和变音符号
-- 超时: 0.8 秒
-
-#### 3C: 深度文件系统遍历
-- **目标**: 在 1.0 秒内完成，最多遍历 50,000 个目录，最大深度 12
-- **搜索根目录**:
-  - `~/Projects`, `~/Workspace`, `~/Code`, `~/Dev`, `~/work`（如果存在）
-  - Desktop, Documents, Downloads
-  - 当前工作目录及其父目录链
-  - 整个用户主目录
-- **排序策略**: 按目录修改时间（最新的优先深入）
-
-### 结果合并与排序
-1. **去重**: 按绝对路径去重
-2. **优先级排序**:
-   - 优先显示 Desktop/Documents/Downloads 中的文件
-   - 其次显示用户主目录内的文件
-   - 再按最后修改时间排序（最新的在前）
-   - 最后按路径长度排序（越短越靠前）
+Spotlight 精确查询没有结果时，Glance 在后台为可搜索格式和无扩展名文件建立补充索引，最多 30 万条。本地缓存位于 Caches 目录，FSEvents 负责文件新增、改名和删除；目录结构变更与事件丢失会触发延迟重建。
 
 ## 准确性规则
 
@@ -85,37 +39,19 @@ mdfind 'kMDItemFSName == "<basename>"cd' -onlyin ~
 ```
 .git, .svn, .hg, node_modules, DerivedData, build, dist,
 .build, .dart_tool, .next, .nuxt, .cache, Pods, Carthage,
-Library, Applications, Movies, Music, Pictures
+Library, Applications, System
 ```
 
 ## 性能优化规则
 
-### 超时控制
-| 层级 | 超时时间 | 说明 |
-|------|---------|------|
-| Layer 2 (快速) | 0.5 秒 | 浅层搜索 |
-| Layer 3A (mdfind 精确) | 0.8 秒 | Spotlight |
-| Layer 3B (mdfind 模糊) | 0.8 秒 | Spotlight |
-| Layer 3C (深度) | 1.0 秒 | 深度遍历 |
-| 总超时 | 1.5 秒 | 整个 resolve 调用 |
-
-### 并发策略
-- Layer 3 的三个搜索并行执行（使用 DispatchGroup）
-- 每个搜索在独立的 `.userInitiated` QoS 线程上运行
-- 任一搜索完成即贡献结果，不需要全部完成
-
-### 限制参数
-| 参数 | Layer 2 | Layer 3C | 说明 |
-|------|---------|----------|------|
-| 最大目录数 | 20,000 | 50,000 | 防止无限遍历 |
-| 最大深度 | 10 | 12 | 防止过深递归 |
-| 返回结果上限 | 24 | 24 | 减少 UI 负担 |
+- 每个选中名称共享 1.5 秒搜索预算；命中精确文件名后最多留出 200 毫秒收集其他同名结果。
+- Spotlight 单次等待上限为 0.8 秒。每个卷的前台遍历最多 50,000 个目录、12 层深。
+- 多名称搜索为每个名称保留初始配额，最终最多展示 24 个搜索结果。
 
 ## 缓存策略
 
 ### 缓存键
-- 使用规范化后的 token 作为键
-- 大小写不敏感
+- 仅缓存带目录的路径片段。裸文件名可能对应多个项目，按次查询。
 
 ### 缓存验证
 - 每次查找时验证文件是否仍然存在
@@ -135,7 +71,7 @@ Library, Applications, Movies, Music, Pictures
 
 ### 对于开发者
 - 项目文件放在 `~/Projects`, `~/Workspace`, `~/Code` 下会被优先深度搜索
-- 经常访问的文件会进入缓存，后续几乎是瞬间显示
+- 经常打开文件的目录会优先参与查找。
 
 ## 调试
 
@@ -144,9 +80,4 @@ Library, Applications, Movies, Music, Pictures
 tail -f ~/Library/Application\ Support/Glance/app.log | grep -E "FileNameResolver|PathDetector"
 ```
 
-关键日志：
-- `cache hit` - 缓存命中
-- `quick hit` - 快速搜索命中
-- `mdfind failed` - Spotlight 搜索失败
-- `-> N [completed]` - 搜索完成，返回 N 个结果
-- `-> N [timeout]` - 搜索超时，返回 N 个已找到的结果
+文件名解析日志包含匹配数量，选中文本和路径经过脱敏。

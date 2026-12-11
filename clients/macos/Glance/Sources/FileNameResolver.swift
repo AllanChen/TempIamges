@@ -1,4 +1,5 @@
 import AppKit
+import CoreServices
 import Foundation
 
 final class FileNameResolver {
@@ -8,16 +9,6 @@ final class FileNameResolver {
         let lastModified: Date?
         let isInUserHome: Bool
     }
-
-    private let quickSearchMaxDirectories = 20_000
-    private let quickSearchTimeBudget: TimeInterval = 0.50
-    private let quickSearchMaxDepth = 10
-
-    private let deepSearchMaxDirectories = 50_000
-    private let deepSearchTimeBudget: TimeInterval = 1.0
-    private let deepSearchMaxDepth = 12
-
-    private let mdfindTimeout: TimeInterval = 0.8
 
     private let blocklistSubstrings: [String] = [
         "/.Trash/", "/.Trashes/", "/Trash/",
@@ -31,21 +22,22 @@ final class FileNameResolver {
         UserHome.path + "/Documents",
     ]
 
-    private let quickSearchBaseNames = ["Desktop", "Documents", "Downloads"]
+    private let commonFolderNames = ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Movies"]
 
-    private let skippedDirectoryNames: Set<String> = [
+    private static let skippedDirectoryNames: Set<String> = [
         ".git", ".svn", ".hg", "node_modules", "DerivedData", "build", "dist",
         ".build", ".dart_tool", ".next", ".nuxt", ".cache", "Pods", "Carthage",
-        "Library", "Applications", "Movies", "Music", "Pictures"
+        "Library", "Applications", "System"
     ]
 
-    private var activeResolutions: [ActiveResolution] = []
-    private let resolutionLock = NSLock()
-
-    private struct ActiveResolution {
-        let id = UUID()
-        let completion: ([Match]) -> Void
-        let normalizedToken: String
+    private let catalog: FileNameCatalog
+    private let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard, catalogStore: URL? = nil) {
+        self.defaults = defaults
+        let directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(ClientEnvironment.appName, isDirectory: true)
+        catalog = FileNameCatalog(store: catalogStore ?? directory.appendingPathComponent("filename-index-v1.plist"),
+                                  excluded: Self.skippedDirectoryNames)
     }
 
     /// Try the full filename first. Keep spaces within the remainder intact
@@ -62,207 +54,243 @@ final class FileNameResolver {
                           isCurrent: @escaping () -> Bool,
                           completion: @escaping (String, [Match]) -> Void) {
         let terms = Self.searchTerms(for: token)
-        func search(at index: Int) {
-            let term = terms[index]
-            resolve(token: term, contextDirectories: contextDirectories) { matches in
-                if matches.isEmpty, index + 1 < terms.count, isCurrent() {
-                    search(at: index + 1)
-                } else {
-                    completion(term, matches)
-                }
-            }
-        }
-        search(at: 0)
-    }
-
-    private func resolve(token: String, contextDirectories: [URL],
-                         timeout: TimeInterval = 1.5,
-                         limit: Int = 24,
-                         completion: @escaping ([Match]) -> Void) {
-        let normalizedToken = normalizeToken(token)
-        guard !normalizedToken.isEmpty else {
-            completion([])
-            return
-        }
-
-        // A cached bare name identifies only one of potentially many projects.
-        if normalizedToken.contains("/"), let cachedURL = FilenameCache.shared.lookup(token: normalizedToken) {
-            Logger.info("FileNameResolver: cache hit for '\(Logger.redact(token))'")
-            completion([Match(url: cachedURL, lastModified: nil,
-                              isInUserHome: cachedURL.path.hasPrefix(UserHome.path))])
-            return
-        }
-
-        // Run the entire search pipeline off the main thread so the loading
-        // panel (PreviewPanel) can appear immediately without being blocked
-        // by synchronous filesystem traversal.
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            guard let self = self else {
-                DispatchQueue.main.async { completion([]) }
-                return
-            }
-
-            if !normalizedToken.contains("/") {
-                let nearby = contextDirectories.compactMap { directory in
-                    self.makeMatch(url: directory.appendingPathComponent(normalizedToken))
-                }
-                if !nearby.isEmpty {
-                    let matches = self.deduplicateAndSort(matches: nearby, limit: limit)
-                    DispatchQueue.main.async { completion(matches) }
-                    return
-                }
-            }
-            let quickMatches = self.quickFilesystemMatches(token: normalizedToken, limit: limit)
-            if !quickMatches.isEmpty {
-                if normalizedToken.contains("/"), let best = quickMatches.first {
-                    FilenameCache.shared.store(token: normalizedToken, url: best.url)
-                }
-                Logger.info("FileNameResolver: quick hit for '\(Logger.redact(token))' -> \(quickMatches.count)")
-                DispatchQueue.main.async { completion(quickMatches) }
-                return
-            }
-
-            let resolution = ActiveResolution(
-                completion: completion,
-                normalizedToken: normalizedToken
-            )
-            self.resolutionLock.lock()
-            self.activeResolutions.append(resolution)
-            self.resolutionLock.unlock()
-
-            let group = DispatchGroup()
-            let resultLock = NSLock()
-            var allMatches: [Match] = []
-            var seenPaths = Set<String>()
-
-            func addMatches(_ matches: [Match]) {
-                resultLock.lock()
-                for match in matches {
-                    let path = match.url.path
-                    if seenPaths.insert(path).inserted {
-                        allMatches.append(match)
-                    }
-                }
-                resultLock.unlock()
-            }
-
-            func snapshot() -> [Match] {
-                resultLock.lock()
-                defer { resultLock.unlock() }
-                return allMatches
-            }
-
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                defer { group.leave() }
-                guard let self = self else { return }
-                addMatches(self.mdfindExact(basename: (normalizedToken as NSString).lastPathComponent,
-                                             limit: limit))
-            }
-
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                defer { group.leave() }
-                guard let self = self else { return }
-                addMatches(self.mdfindFuzzy(basename: (normalizedToken as NSString).lastPathComponent,
-                                             limit: limit))
-            }
-
-            group.enter()
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                defer { group.leave() }
-                guard let self = self else { return }
-                addMatches(self.deepFilesystemSearch(token: normalizedToken, limit: limit))
-            }
-
-            let timeoutWork = DispatchWorkItem { [weak self] in
-                self?.finishResolution(id: resolution.id, matches: snapshot(), limit: limit,
-                                       reason: "timeout", token: normalizedToken)
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + timeout, execute: timeoutWork)
-
-            group.notify(queue: .main) { [weak self] in
-                timeoutWork.cancel()
-                self?.finishResolution(id: resolution.id, matches: snapshot(), limit: limit,
-                                       reason: "completed", token: normalizedToken)
-            }
+        guard isCurrent() else { completion(token, []); return }
+        let deadline = Date().addingTimeInterval(1.5)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let names = terms.map { SearchName(token: self.normalizeToken($0)) }
+            let (index, matches) = self.search(names, context: contextDirectories, deadline: deadline)
+            Logger.info("FileNameResolver: \(matches.count) matches for \(Logger.redact(terms[index]))")
+            DispatchQueue.main.async { completion(terms[index], isCurrent() ? matches : []) }
         }
     }
 
-    func cancelAll() {
-        resolutionLock.lock()
-        let current = activeResolutions
-        activeResolutions.removeAll()
-        resolutionLock.unlock()
-        for resolution in current {
-            DispatchQueue.main.async { resolution.completion([]) }
+    // Declaration order is the result preference. An exact name in a skipped build
+    // folder still beats a similarly named file, but cannot finish the search early.
+    private enum MatchKind: CaseIterable {
+        case exact, excludedExact, variant, excludedVariant, fragment, excludedFragment
+    }
+
+    private struct SearchName {
+        let token: String
+        let basename: String
+        let stem: String
+        let ext: String
+        let relative: Bool
+        init(token: String) {
+            self.token = token
+            let name = (token as NSString).lastPathComponent.lowercased()
+            basename = name
+            stem = (name as NSString).deletingPathExtension
+            ext = (name as NSString).pathExtension
+            relative = token.contains("/")
+        }
+
+        static let separators = " -_.~(（[【"
+        func classify(_ name: String, excluded: @autoclosure () -> Bool) -> MatchKind? {
+            if name == basename { return excluded() ? .excludedExact : .exact }
+            guard !relative else { return nil }
+            if ext.isEmpty {
+                guard !basename.isEmpty && name.contains(basename) else { return nil }
+                return excluded() ? .excludedFragment : .fragment
+            }
+            guard stem.count >= 2, name.hasSuffix("." + ext) else { return nil }
+            let other = name.dropLast(ext.count + 1)
+            let (short, long) = other.count < stem.count ? (other, stem[...]) : (stem[...], other)
+            guard short.count >= 2, long.hasPrefix(short), long.count - short.count <= 24,
+                  let separator = long.dropFirst(short.count).first, Self.separators.contains(separator) else { return nil }
+            return excluded() ? .excludedVariant : .variant
         }
     }
 
-    private func finishResolution(id: UUID, matches: [Match], limit: Int,
-                                  reason: String, token: String) {
-        resolutionLock.lock()
-        guard let idx = activeResolutions.firstIndex(where: { $0.id == id }) else {
-            resolutionLock.unlock()
-            return
+    // The same walk and deadline cover the whole phrase and every shorter name.
+    // A condition wakes the coordinator on the first exact hit or worker completion.
+    private final class Results {
+        let condition = NSCondition()
+        var hits: [[MatchKind: [URL: Match]]]
+        var until: Date
+        var done = false
+        init(count: Int, until: Date) {
+            hits = Array(repeating: [:], count: count)
+            self.until = until
         }
-        let resolution = activeResolutions[idx]
-        activeResolutions.remove(at: idx)
-        resolutionLock.unlock()
-
-        let sorted = deduplicateAndSort(matches: matches, limit: limit)
-        Logger.info("FileNameResolver: '\(Logger.redact(token))' -> \(sorted.count) [\(reason)]")
-
-        if token.contains("/"), let best = sorted.first {
-            FilenameCache.shared.store(token: token, url: best.url)
+        func add(_ match: Match, index: Int, quality: MatchKind, fromCatalog: Bool = false) {
+            condition.lock(); defer { condition.unlock() }
+            guard !done, hits[index][quality, default: [:]].count < 128 else { return }
+            hits[index][quality, default: [:]][match.url] = match
+            if quality == .exact {
+                catalogHasExact = catalogHasExact || fromCatalog
+                until = min(until, Date().addingTimeInterval(0.2))
+                condition.signal()
+            }
         }
-        resolution.completion(sorted)
+        var active: Bool {
+            condition.lock(); defer { condition.unlock() }
+            return !done && Date() < until
+        }
+        func finish() {
+            condition.lock(); done = true; condition.broadcast(); condition.unlock()
+        }
+        private var catalogHasExact = false
+        func catalogAnswer() -> (Int, [Match])? {
+            condition.lock(); defer { condition.unlock() }
+            guard catalogHasExact else { return nil }
+            for (i, byKind) in hits.enumerated() {
+                if let files = byKind[.exact], !files.isEmpty {
+                    done = true
+                    return (i, Array(files.values))
+                }
+            }
+            return nil
+        }
+        func best() -> (Int, [Match]) {
+            condition.lock(); defer { condition.unlock() }
+            while !done, Date() < until { _ = condition.wait(until: until) }
+            done = true
+            for quality in MatchKind.allCases {
+                for (i, byQuality) in hits.enumerated() {
+                    if let found = byQuality[quality], !found.isEmpty { return (i, Array(found.values)) }
+                }
+            }
+            return (hits.count - 1, [])
+        }
     }
 
-    private func mdfindExact(basename: String, limit: Int) -> [Match] {
-        guard !basename.isEmpty else { return [] }
-        let home = UserHome.path
+    private let recentLock = NSLock()
+    private let recentKey = "fileSearch.recentDirectories"
+    func recordOpenedFile(_ url: URL) {
+        guard url.isFileURL else { return }
+        let directory = url.deletingLastPathComponent().standardizedFileURL.path
+        recentLock.lock(); defer { recentLock.unlock() }
+        var recent = defaults.stringArray(forKey: recentKey) ?? []
+        guard recent.first != directory else { return }
+        recent.removeAll { $0 == directory }
+        recent.insert(directory, at: 0)
+        defaults.set(Array(recent.prefix(48)), forKey: recentKey)
+    }
+
+    private func recentRoots() -> [URL] {
+        let directories = (defaults.stringArray(forKey: recentKey) ?? []).prefix(48)
+            .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        var roots = directories
+        for directory in directories {
+            var parent = directory
+            for _ in 0..<4 {
+                parent.deleteLastPathComponent()
+                let path = parent.path
+                guard path != "/", path != UserHome.path, !UserHome.path.hasPrefix(path + "/"),
+                      path != "/Volumes", parent.deletingLastPathComponent().path != "/Volumes" else { break }
+                roots.append(parent)
+            }
+        }
+        return orderedUnique(roots)
+    }
+
+    private func search(_ names: [SearchName], context: [URL], deadline: Date) -> (Int, [Match]) {
+        let results = Results(count: names.count, until: deadline)
+        let recent = recentRoots()
+        for (i, name) in names.enumerated() {
+            guard !name.token.isEmpty else { continue }
+            let hits = context.compactMap { makeMatch(url: $0.appendingPathComponent(name.token)) }
+            if !hits.isEmpty { return (i, deduplicateAndSort(matches: hits, limit: 24, recent: recent)) }
+            if name.relative, let cached = FilenameCache.shared.lookup(token: name.token), let hit = makeMatch(url: cached) {
+                return (i, [hit])
+            }
+        }
+        let volumes = searchVolumes()
+        let home = URL(fileURLWithPath: UserHome.path, isDirectory: true)
+        let scopes = orderedUnique(context + volumes + [home])
         #if MAS
-        let output = runSpotlight("kMDItemFSName == \"*\(Self.spotlightEscaped(basename))*\"cd",
-                                  in: home, limit: limit)
+        let catalogScopes = volumes
         #else
-        let output = runMdfind(arguments: ["-name", basename, "-onlyin", home])
+        let catalogScopes = [home] + volumes
         #endif
-        return parseMdfindOutput(output, limit: limit)
+        let group = DispatchGroup()
+        let workers = DispatchQueue.global(qos: .userInitiated)
+        func collect(_ url: URL, fromCatalog: Bool = false) {
+            let filename = url.lastPathComponent.lowercased()
+            for (i, name) in names.enumerated() {
+                guard let quality = name.classify(filename, excluded: !Self.skippedDirectoryNames.isDisjoint(with: url.deletingLastPathComponent().pathComponents)),
+                      !name.relative || matchesSuffix(url.path, suffix: "/" + name.token.lowercased()),
+                      let match = makeMatch(url: url) else { continue }
+                results.add(match, index: i, quality: quality, fromCatalog: fromCatalog)
+            }
+        }
+        // Begin the native catalog query immediately. Searching every spelling with
+        // one predicate avoids launching several Spotlight processes per selected name.
+        let exact = names.map { "kMDItemFSName == \"\(Self.spotlightEscaped($0.basename))\"cd" }
+        let secondary = names.filter { !$0.relative }.map { name -> String in
+            if name.ext.isEmpty { return "kMDItemFSName == \"*\(Self.spotlightEscaped(name.basename))*\"cd" }
+            let prefix = name.stem.prefix { !SearchName.separators.contains($0) }
+            return "kMDItemFSName == \"\(Self.spotlightEscaped(prefix.isEmpty ? name.stem : String(prefix)))*.\(Self.spotlightEscaped(name.ext))\"cd"
+        }
+        for (i, name) in names.enumerated() {
+            let known = catalog.candidates(name.basename, under: catalogScopes).compactMap { path -> Match? in
+                guard !name.relative || matchesSuffix(path, suffix: "/" + name.token.lowercased()) else { return nil }
+                return makeMatch(url: URL(fileURLWithPath: path))
+            }
+            if !known.isEmpty {
+                let nearby = recent.compactMap { makeMatch(url: $0.appendingPathComponent(name.token)) }
+                return (i, deduplicateAndSort(matches: known + nearby, limit: 24, recent: recent))
+            }
+        }
+        let exactQueryFinished = DispatchSemaphore(value: 0)
+        for (i, clauses) in [exact, secondary].enumerated() where !clauses.isEmpty {
+            workers.async(group: group) {
+                defer { if i == 0 { exactQueryFinished.signal() } }
+                let urls = self.spotlight(clauses.joined(separator: " || "), scopes: scopes, limit: 128)
+                if i == 0 && urls.isEmpty { self.catalog.startIfNeeded(under: catalogScopes) }
+                for url in urls {
+                    guard results.active else { return }
+                    collect(url, fromCatalog: i == 0)
+                }
+            }
+        }
+        let projects = ["Projects", "Workspace", "Code", "Dev", "work", "src", "repos"] + commonFolderNames
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+        let roots = orderedUnique(context + recent + (cwd.path == "/" ? [] : [cwd]) + projects.map { home.appendingPathComponent($0) } + [home])
+        for root in roots where results.active {
+            for (i, name) in names.enumerated() {
+                let url = root.appendingPathComponent(name.token)
+                if let match = makeMatch(url: url) {
+                    results.add(match, index: i, quality: .exact)
+                }
+            }
+        }
+        func finish(_ answer: (Int, [Match])) -> (Int, [Match]) {
+            let (index, matches) = answer
+            let sorted = deduplicateAndSort(matches: matches, limit: 24, recent: recent)
+            if names[index].relative, let first = sorted.first {
+                FilenameCache.shared.store(token: names[index].token, url: first.url)
+            }
+            return (index, sorted)
+        }
+        // A warm native index can answer without starting disk walks. Slow or
+        // uncovered scopes still get almost the entire shared budget to walk.
+        if exactQueryFinished.wait(timeout: .now() + 0.05) == .success, let answer = results.catalogAnswer() {
+            return finish(answer)
+        }
+        // Independent local volumes get an equal chance even when the home tree is large.
+        for groupRoots in [roots] + volumes.map({ [$0] }) {
+            workers.async(group: group) { self.walk(groupRoots, while: { results.active }, visit: { collect($0) }) }
+        }
+        group.notify(queue: workers) { results.finish() }
+        return finish(results.best())
     }
 
-    private func mdfindFuzzy(basename: String, limit: Int) -> [Match] {
-        guard !basename.isEmpty else { return [] }
-        let home = UserHome.path
+    private func searchVolumes() -> [URL] {
         #if MAS
-        let output = runSpotlight("kMDItemFSName == \"\(Self.spotlightEscaped(basename))\"cd",
-                                  in: home, limit: limit)
+        return FolderAccess.shared.searchRoots
         #else
-        let escaped = basename.replacingOccurrences(of: "\"", with: "\\\"")
-        let predicate = "kMDItemFSName == \"\(escaped)\"cd"
-        let output = runMdfind(arguments: [predicate, "-onlyin", home])
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeIsLocalKey], options: [.skipHiddenVolumes]) ?? []
+        return volumes.filter { $0.path.hasPrefix("/Volumes/") && (try? $0.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true }
         #endif
-        return parseMdfindOutput(output, limit: limit)
     }
 
-    /// Supplement ambiguous nearby matches with the name index, without traversing
-    /// the home directory or caching one arbitrarily chosen result for a fragment.
     func indexedCandidates(for fragment: String) -> [URL] {
         let name = Self.spotlightEscaped(fragment)
-        let predicates = [
-            "kMDItemFSName == \"\(name)\"cd || kMDItemFSName == \"\(name).*\"cd",
-            "kMDItemFSName == \"*\(name)*\"cd"
-        ]
-        var urls: [URL] = []
-        for predicate in predicates {
-            #if MAS
-            let output = self.runSpotlight(predicate, in: UserHome.path, limit: 24)
-            #else
-            let output = self.runMdfind(arguments: ["-onlyin", UserHome.path, predicate])
-            #endif
-            urls += self.parseMdfindOutput(output, limit: 24).map(\.url)
-        }
-        return urls.filter { !$0.hasDirectoryPath }
+        let scopes = searchVolumes() + [URL(fileURLWithPath: UserHome.path)]
+        return spotlight("kMDItemFSName == \"*\(name)*\"cd", scopes: scopes, limit: 96)
+            .compactMap { makeMatch(url: $0)?.url }
     }
 
     /// Escapes a file name for a Spotlight query string literal.
@@ -272,311 +300,45 @@ final class FileNameResolver {
             .replacingOccurrences(of: "*", with: "\\*")
     }
 
-    /// The sandbox can't launch `/usr/bin/mdfind`, so run the same Spotlight
-    /// query in-process. Returns one path per line, like mdfind.
-    #if MAS
-    private func runSpotlight(_ queryString: String, in scope: String, limit: Int) -> String? {
-        guard let query = MDQueryCreate(kCFAllocatorDefault, queryString as CFString, nil, nil) else {
-            Logger.info("FileNameResolver: Spotlight rejected the query")
-            return nil
-        }
-        MDQuerySetSearchScope(query, [scope] as CFArray, 0)
-        // Later filters (trash, caches) drop some hits, so gather extra.
-        MDQuerySetMaxCount(query, limit * 4)
-
+    private func spotlight(_ predicate: String, scopes: [URL], limit: Int) -> [URL] {
+        guard let query = MDQueryCreate(nil, predicate as CFString, nil, nil) else { return [] }
+        MDQuerySetSearchScope(query, scopes.map(\.path) as CFArray, 0)
+        MDQuerySetMaxCount(query, limit)
         let finished = DispatchSemaphore(value: 0)
         DispatchQueue.global(qos: .userInitiated).async {
             MDQueryExecute(query, CFOptionFlags(kMDQuerySynchronous.rawValue))
             finished.signal()
         }
-        if finished.wait(timeout: .now() + mdfindTimeout) == .timedOut {
-            MDQueryStop(query)
-            Logger.info("FileNameResolver: Spotlight timed out after \(mdfindTimeout)s")
-            return nil
-        }
-
-        var paths: [String] = []
-        for index in 0..<MDQueryGetResultCount(query) {
-            guard let raw = MDQueryGetResultAtIndex(query, index) else { continue }
+        guard finished.wait(timeout: .now() + 0.8) == .success else { MDQueryStop(query); return [] }
+        return (0..<MDQueryGetResultCount(query)).compactMap { index in
+            guard let raw = MDQueryGetResultAtIndex(query, index) else { return nil }
             let item = Unmanaged<MDItem>.fromOpaque(raw).takeUnretainedValue()
-            if let path = MDItemCopyAttribute(item, kMDItemPath) as? String { paths.append(path) }
+            guard let path = MDItemCopyAttribute(item, kMDItemPath) as? String else { return nil }
+            return URL(fileURLWithPath: path)
         }
-        return paths.joined(separator: "\n")
-    }
-    #endif
-
-    private func runMdfind(arguments: [String]) -> String? {
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: "/usr/bin/mdfind")
-        task.arguments = arguments
-
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        task.standardError = FileHandle.nullDevice
-
-        do {
-            try task.run()
-        } catch {
-            Logger.info("FileNameResolver: mdfind failed to start: \(error)")
-            return nil
-        }
-
-        let semaphore = DispatchSemaphore(value: 0)
-        var outputData: Data?
-        var terminationStatus: Int32 = -1
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            outputData = pipe.fileHandleForReading.readDataToEndOfFile()
-            task.waitUntilExit()
-            terminationStatus = task.terminationStatus
-            semaphore.signal()
-        }
-
-        let waitResult = semaphore.wait(timeout: .now() + mdfindTimeout)
-        if waitResult == .timedOut {
-            Logger.info("FileNameResolver: mdfind timed out after \(mdfindTimeout)s")
-            task.terminate()
-            return nil
-        }
-
-        guard terminationStatus == 0 else {
-            Logger.info("FileNameResolver: mdfind exited with status \(terminationStatus)")
-            return nil
-        }
-        guard let data = outputData else { return nil }
-        return String(data: data, encoding: .utf8)
     }
 
-    private func parseMdfindOutput(_ output: String?, limit: Int) -> [Match] {
-        guard let output = output, !output.isEmpty else { return [] }
-        let home = UserHome.path
-        let paths = output.components(separatedBy: .newlines).filter { !$0.isEmpty }.prefix(limit)
-
-        var matches: [Match] = []
-        for path in paths {
-            if blocklistSubstrings.contains(where: { path.contains($0) }) { continue }
-            guard FileManager.default.fileExists(atPath: path) else { continue }
-            let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey])
-            matches.append(Match(
-                url: url,
-                lastModified: values?.contentModificationDate,
-                isInUserHome: path.hasPrefix(home + "/") || path == home
-            ))
-        }
-        return matches
-    }
-
-    private func quickFilesystemMatches(token: String, limit: Int) -> [Match] {
-        let basename = (token as NSString).lastPathComponent
-        guard !basename.isEmpty else { return [] }
-
-        let suffix = token.contains("/") ? "/" + token.lowercased() : nil
-        var matches: [Match] = []
-        var seen = Set<String>()
-
-        func append(_ url: URL) {
-            guard matches.count < limit,
-                  let match = makeMatch(url: url),
-                  matchesSuffix(match.url.path, suffix: suffix),
-                  seen.insert(match.url.path).inserted else { return }
-            matches.append(match)
-        }
-
-        for url in directCandidateURLs(for: token) { append(url) }
-        if matches.count >= limit { return sortedMatches(matches, limit: limit) }
-
-        let started = Date()
-        var visitedDirectories = 0
-        for root in quickSearchRoots() {
-            guard Date().timeIntervalSince(started) < quickSearchTimeBudget else { break }
-            searchDirectory(
-                root: root, basename: basename, suffix: suffix,
-                maxDepth: quickSearchMaxDepth, limit: limit,
-                started: started, visitedDirectories: &visitedDirectories,
-                seen: &seen, matches: &matches
-            )
-            if matches.count >= limit || visitedDirectories >= quickSearchMaxDirectories { break }
-        }
-        return sortedMatches(matches, limit: limit)
-    }
-
-    private func deepFilesystemSearch(token: String, limit: Int) -> [Match] {
-        let basename = (token as NSString).lastPathComponent
-        guard !basename.isEmpty else { return [] }
-
-        let suffix = token.contains("/") ? "/" + token.lowercased() : nil
-        var matches: [Match] = []
-        var seen = Set<String>()
-
-        let started = Date()
-        var visitedDirectories = 0
-        for root in deepSearchRoots() {
-            guard Date().timeIntervalSince(started) < deepSearchTimeBudget else { break }
-            searchDirectory(
-                root: root, basename: basename, suffix: suffix,
-                maxDepth: deepSearchMaxDepth, limit: limit,
-                started: started, visitedDirectories: &visitedDirectories,
-                seen: &seen, matches: &matches
-            )
-            if matches.count >= limit || visitedDirectories >= deepSearchMaxDirectories { break }
-        }
-        return sortedMatches(matches, limit: limit)
-    }
-
-    private func quickSearchRoots() -> [URL] {
-        let homePath = UserHome.path
-        var roots: [URL] = []
-        roots.append(contentsOf: commonRoots().filter { $0.path != homePath })
-        for root in commonRoots() where quickSearchBaseNames.contains(root.lastPathComponent) {
-            roots.append(contentsOf: shallowDirectories(under: root, maxDepth: 1, limit: 200))
-        }
-        roots.append(URL(fileURLWithPath: homePath, isDirectory: true))
-        return orderedUnique(roots)
-    }
-
-    private func deepSearchRoots() -> [URL] {
-        let homePath = UserHome.path
-        var roots: [URL] = []
-
-        let projectDirs = ["Projects", "Workspace", "Code", "Dev", "work"]
-        for dir in projectDirs {
-            let url = URL(fileURLWithPath: homePath).appendingPathComponent(dir, isDirectory: true)
-            if FileManager.default.fileExists(atPath: url.path) { roots.append(url) }
-        }
-        roots.append(contentsOf: commonRoots())
-        roots.append(URL(fileURLWithPath: homePath, isDirectory: true))
-        return orderedUnique(roots)
-    }
-
-    private func commonRoots() -> [URL] {
-        let fm = FileManager.default
-        let home = URL(fileURLWithPath: UserHome.path, isDirectory: true)
-        var roots: [URL] = []
-
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath, isDirectory: true).standardizedFileURL
-        if cwd.path != "/" {
-            roots.append(cwd)
-            var parent = cwd.deletingLastPathComponent()
-            while parent.path != "/" && parent.path.hasPrefix(home.path) {
-                roots.append(parent)
-                if parent.path == home.path { break }
-                parent = parent.deletingLastPathComponent()
-            }
-        }
-        roots.append(home)
-        for name in quickSearchBaseNames {
-            roots.append(home.appendingPathComponent(name, isDirectory: true))
-        }
-        return orderedUnique(roots).filter { isSearchableDirectory($0) }
-    }
-
-    private func relativeCandidateRoots() -> [URL] {
-        var roots = orderedUnique(commonRoots())
-        let expandableRoots = commonRoots().filter { url in
-            quickSearchBaseNames.contains(url.lastPathComponent)
-                || url.path == FileManager.default.currentDirectoryPath
-        }
-        for root in expandableRoots {
-            roots.append(contentsOf: shallowDirectories(under: root, maxDepth: 2, limit: 500))
-        }
-        return orderedUnique(roots)
-    }
-
-    private func directCandidateURLs(for token: String) -> [URL] {
-        var candidates: [URL] = []
-        if token.lowercased().hasPrefix("file://"), let url = parseFileURL(token) {
-            candidates.append(url)
-        } else if token.hasPrefix("~/") {
-            candidates.append(URL(fileURLWithPath: UserHome.expandingTilde(token)))
-        } else if token.hasPrefix("/") {
-            candidates.append(URL(fileURLWithPath: token))
-        } else {
-            for root in relativeCandidateRoots() {
-                candidates.append(appendingRelativePath(token, to: root))
-            }
-        }
-        return candidates
-    }
-
-    private func shallowDirectories(under root: URL, maxDepth: Int, limit: Int) -> [URL] {
-        guard maxDepth > 0 else { return [] }
-        var result: [URL] = []
-        var queue: [(URL, Int)] = [(root, 0)]
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .contentModificationDateKey]
-        let started = Date()
-
-        while !queue.isEmpty && result.count < limit {
-            guard Date().timeIntervalSince(started) < quickSearchTimeBudget else { break }
-            let (dir, depth) = queue.removeFirst()
-            guard depth < maxDepth,
-                  let children = try? fm.contentsOfDirectory(
-                    at: dir, includingPropertiesForKeys: keys,
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
-                  ) else { continue }
-
-            let dirs = children.compactMap { child -> (URL, Date)? in
-                guard isSearchableDirectory(child),
-                      let values = try? child.resourceValues(forKeys: Set(keys)),
-                      values.isDirectory == true,
-                      values.isPackage != true else { return nil }
-                return (child, values.contentModificationDate ?? .distantPast)
-            }.sorted { $0.1 > $1.1 }
-
-            for (child, _) in dirs {
-                result.append(child)
-                if depth + 1 < maxDepth { queue.append((child, depth + 1)) }
-                if result.count >= limit { break }
-            }
-        }
-        return result
-    }
-
-    private func searchDirectory(root: URL,
-                                 basename: String,
-                                 suffix: String?,
-                                 maxDepth: Int,
-                                 limit: Int,
-                                 started: Date,
-                                 visitedDirectories: inout Int,
-                                 seen: inout Set<String>,
-                                 matches: inout [Match]) {
-        var queue: [(URL, Int)] = [(root, 0)]
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.isDirectoryKey, .isPackageKey, .contentModificationDateKey]
-
-        while !queue.isEmpty,
-              matches.count < limit,
-              visitedDirectories < deepSearchMaxDirectories,
-              Date().timeIntervalSince(started) < deepSearchTimeBudget {
-            let (dir, depth) = queue.removeFirst()
-            visitedDirectories += 1
-            guard Date().timeIntervalSince(started) < deepSearchTimeBudget else { break }
-            guard let children = try? fm.contentsOfDirectory(
-                at: dir, includingPropertiesForKeys: keys,
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else { continue }
-
-            var childDirs: [(URL, Date)] = []
-            for child in children {
-                let values = try? child.resourceValues(forKeys: Set(keys))
-                if child.lastPathComponent.compare(basename, options: [.caseInsensitive]) == .orderedSame,
-                   values?.isDirectory != true,
-                   let match = makeMatch(url: child),
-                   matchesSuffix(match.url.path, suffix: suffix),
-                   seen.insert(match.url.path).inserted {
-                    matches.append(match)
-                    if matches.count >= limit { break }
+    private func walk(_ roots: [URL], while active: () -> Bool, visit: (URL) -> Void) {
+        var queue = roots.map { ($0, 0) }
+        var visited = Set<URL>()
+        var cursor = 0
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey, .isPackageKey]
+        while cursor < queue.count, visited.count < 50_000, active() {
+            let (dir, depth) = queue[cursor]
+            cursor += 1
+            guard visited.insert(dir.standardizedFileURL).inserted,
+                  let children = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles]) else { continue }
+            for (index, url) in children.enumerated() {
+                if index % 64 == 0 && !active() { return }
+                guard let values = try? url.resourceValues(forKeys: keys) else { continue }
+                if values.isDirectory == true {
+                    if depth < 12, values.isSymbolicLink != true, values.isPackage != true, isSearchableDirectory(url) {
+                        queue.append((url, depth + 1))
+                    }
+                } else {
+                    visit(url)
                 }
-                guard depth < maxDepth,
-                      values?.isDirectory == true,
-                      values?.isPackage != true,
-                      isSearchableDirectory(child) else { continue }
-                childDirs.append((child, values?.contentModificationDate ?? .distantPast))
             }
-            childDirs.sort { $0.1 > $1.1 }
-            queue.append(contentsOf: childDirs.map { ($0.0, depth + 1) })
         }
     }
 
@@ -594,46 +356,48 @@ final class FileNameResolver {
                      isInUserHome: path.hasPrefix(home + "/") || path == home)
     }
 
-    private func sortedMatches(_ matches: [Match], limit: Int) -> [Match] {
+    private func sortedMatches(_ matches: [Match], limit: Int, recent: [URL]) -> [Match] {
+        let recentPrefixes = recent.map { $0.path + "/" }
+        let ranks = Dictionary(uniqueKeysWithValues: matches.map { match in
+            (match.url, recentPrefixes.firstIndex(where: match.url.path.hasPrefix) ?? Int.max)
+        })
         let sorted = matches.sorted { a, b in
+            if ranks[a.url] != ranks[b.url] { return ranks[a.url, default: .max] < ranks[b.url, default: .max] }
             let aPref = isUnderPreferred(a.url.path)
             let bPref = isUnderPreferred(b.url.path)
             if aPref != bPref { return aPref && !bPref }
             if a.isInUserHome != b.isInUserHome { return a.isInUserHome && !b.isInUserHome }
             switch (a.lastModified, b.lastModified) {
-            case let (la?, lb?): return la > lb
-            case (_?, nil):       return true
-            case (nil, _?):       return false
-            default:              return a.url.path.count < b.url.path.count
+            case let (la?, lb?) where la != lb: return la > lb
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default:
+                if a.url.path.count != b.url.path.count { return a.url.path.count < b.url.path.count }
+                return a.url.path < b.url.path
             }
         }
         return Array(sorted.prefix(limit))
     }
 
-    private func deduplicateAndSort(matches: [Match], limit: Int) -> [Match] {
+    private func deduplicateAndSort(matches: [Match], limit: Int, recent: [URL]) -> [Match] {
         var seen = Set<String>()
         var unique: [Match] = []
         for match in matches {
             if seen.insert(match.url.path).inserted { unique.append(match) }
         }
-        return sortedMatches(unique, limit: limit)
+        return sortedMatches(unique, limit: limit, recent: recent)
     }
 
     /// `suffix` is "/" + the selected fragment. A selection that started
     /// mid-way through a folder name ("loads/Glance/x.png") still has to end
     /// the real path, just not at a slash.
-    private func matchesSuffix(_ path: String, suffix: String?) -> Bool {
-        guard let suffix else { return true }
+    private func matchesSuffix(_ path: String, suffix: String) -> Bool {
         let lower = path.lowercased()
         return lower.hasSuffix(suffix) || lower.hasSuffix(String(suffix.dropFirst()))
     }
 
-    private func appendingRelativePath(_ token: String, to root: URL) -> URL {
-        URL(fileURLWithPath: (root.path as NSString).appendingPathComponent(token)).standardizedFileURL
-    }
-
     private func isSearchableDirectory(_ url: URL) -> Bool {
-        !skippedDirectoryNames.contains(url.lastPathComponent)
+        !Self.skippedDirectoryNames.contains(url.lastPathComponent)
     }
 
     private func orderedUnique(_ urls: [URL]) -> [URL] {
@@ -660,26 +424,4 @@ final class FileNameResolver {
         return value
     }
 
-    /// Parse a file:// URL string, tolerating non-ASCII characters (e.g. CJK)
-    /// that `URL(string:)` would otherwise reject.
-    private func parseFileURL(_ s: String) -> URL? {
-        if let url = URL(string: s) { return url }
-
-        if #available(macOS 14.0, *) {
-            if let url = URL(string: s, encodingInvalidCharacters: true) {
-                return url
-            }
-        }
-
-        let safe = CharacterSet.urlPathAllowed
-            .union(.urlHostAllowed)
-            .union(.urlQueryAllowed)
-            .union(.urlFragmentAllowed)
-            .union(CharacterSet(charactersIn: ":/?#&=%@"))
-        if let encoded = s.addingPercentEncoding(withAllowedCharacters: safe),
-           let url = URL(string: encoded) {
-            return url
-        }
-        return nil
-    }
 }

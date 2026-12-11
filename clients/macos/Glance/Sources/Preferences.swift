@@ -47,7 +47,7 @@ class Preferences {
     }
 
     enum ActivationMode: String, CaseIterable {
-        /// Default. ⌥Space collides with the ChatGPT desktop app's shortcut.
+        /// Alternate preset for users who prefer the original macOS shortcut.
         case optionK = "optionK"
         case optionSpace = "optionSpace"
         case option = "option"
@@ -202,27 +202,29 @@ class Preferences {
         registerDefaults()
     }
 
-    #if MAS
     private static let defaultActivationMode = ActivationMode.custom
-    private static let defaultCustomModifiers = Int(NSEvent.ModifierFlags([.control, .option]).rawValue)
+    private static let defaultCustomModifiers = Int(NSEvent.ModifierFlags(
+        ClientEnvironment.isDevelopmentApp ? [.control, .option] : [.control, .shift]).rawValue)
     private static let defaultCustomKeyCode = 40   // kVK_ANSI_K
-    #else
-    private static let defaultActivationMode: ActivationMode = ClientEnvironment.isDevelopmentApp ? .custom : .optionK
-    private static let defaultCustomModifiers = ClientEnvironment.isDevelopmentApp ? Int(NSEvent.ModifierFlags([.control, .option]).rawValue) : 0
-    private static let defaultCustomKeyCode = ClientEnvironment.isDevelopmentApp ? 40 : 0
-    #endif
 
     private func registerDefaults() {
+        // Older custom modifier-only shortcuts can have no persisted key code.
+        #if MAS
+        let legacyModifiersOnly = false
+        #else
+        let stored = Bundle.main.bundleIdentifier.flatMap(defaults.persistentDomain(forName:))
+        let legacyModifiersOnly = !ClientEnvironment.isDevelopmentApp && stored?["\(suiteName).activationMode"] as? String == ActivationMode.custom.rawValue
+            && stored?["\(suiteName).customHotkeyKeyCode"] == nil
+        #endif
         let defaultValues: [String: Any] = [
             "\(suiteName).enabled": false,
             "\(suiteName).launchAtLogin": false,
             "\(suiteName).readClipboard": true,
             "\(suiteName).theme": Theme.dark.rawValue,
-            // The App Store build defaults to ⌃⌥K: macOS 15 refuses system
-            // hotkeys that use only ⌥, which the sandbox may fall back to.
+            // Persisted choices override these defaults; Dev has its own shortcut.
             "\(suiteName).activationMode": Self.defaultActivationMode.rawValue,
             "\(suiteName).customHotkeyModifiers": Self.defaultCustomModifiers,
-            "\(suiteName).customHotkeyKeyCode": Self.defaultCustomKeyCode
+            "\(suiteName).customHotkeyKeyCode": legacyModifiersOnly ? 0 : Self.defaultCustomKeyCode
         ]
         defaults.register(defaults: defaultValues)
     }

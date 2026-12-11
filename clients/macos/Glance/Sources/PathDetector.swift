@@ -156,7 +156,7 @@ enum FileFormatArtwork {
             ("FileArchive", ["zip", "tar", "gz", "tgz", "bz2", "7z", "rar", "xz"]),
             ("FileBook", ["epub", "mobi"]),
             ("FileFont", ["ttf", "otf", "woff", "woff2"]),
-            ("FileInstaller", ["dmg", "iso", "exe", "app", "deb", "rpm", "pkg", "msi", "appimage"])
+            ("FileInstaller", ["dmg", "iso", "exe", "app", "deb", "rpm", "pkg", "msi", "msix", "appimage"])
         ]
         return Dictionary(uniqueKeysWithValues: groups.flatMap { name, extensions in
             extensions.map { ($0, name) }
@@ -191,7 +191,7 @@ class PathDetector {
         "c", "cpp", "cc", "cxx", "h", "hpp",
         "rb", "go", "rs", "php", "cs", "vb", "scala", "lua", "pl", "r",
         "dart", "ex", "exs", "erl", "hs", "ml", "fs", "jl",
-        "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd",
+        "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "psm1", "psd1", "reg", "vbs", "xaml", "csproj", "sln", "slnx", "props", "targets",
         "graphql", "gql", "proto", "vue", "svelte", "astro",
     ]
     /// PDF — previewable in WKWebView (macOS renders PDFs natively).
@@ -199,7 +199,7 @@ class PathDetector {
 
     // Image, text and other previewable kinds take priority during classification.
     private let otherExtensions = Set(FileFormatArtwork.byExtension.keys)
-    private var localSupportedExtensions: Set<String> {
+    var localSupportedExtensions: Set<String> {
         imageExtensions
             .union(videoExtensions)
             .union(markdownExtensions)
@@ -276,15 +276,15 @@ class PathDetector {
         // file-existence check. Newlines and tabs remain excluded so
         // matches can't span lines.
         self.fileURLRegex = try! NSRegularExpression(
-            pattern: "file://[^\"'<>()\\[\\]{},\\n\\r\\t\\\\]+?\\.(?i:\(extAlt))",
+            pattern: "file://[^\"'<>()\\[\\]{},\\n\\r\\t\\\\]+?\\.(?i:\(extAlt))(?![/\\p{L}\\p{N}])",
             options: []
         )
         self.absolutePathRegex = try! NSRegularExpression(
-            pattern: "/[^\"'<>()\\[\\]{},\\n\\r\\t\\\\]+?\\.(?i:\(extAlt))",
+            pattern: "/[^\"'<>()\\[\\]{},\\n\\r\\t\\\\]+?\\.(?i:\(extAlt))(?![/\\p{L}\\p{N}])",
             options: []
         )
         self.homePathRegex = try! NSRegularExpression(
-            pattern: "~/[^\"'<>()\\[\\]{},\\n\\r\\t\\\\]+?\\.(?i:\(extAlt))",
+            pattern: "~/[^\"'<>()\\[\\]{},\\n\\r\\t\\\\]+?\\.(?i:\(extAlt))(?![/\\p{L}\\p{N}])",
             options: []
         )
         // Relative path: at least one interior '/', optional ./ or ../ prefix.
@@ -294,7 +294,7 @@ class PathDetector {
         // first segment stays strict — letting it eat spaces would devour
         // narrative text leading up to the slash.
         self.relativePathRegex = try! NSRegularExpression(
-            pattern: "(?<![\\p{L}\\p{N}_/~])(?:\\./|\\.\\./)*[\\p{L}\\p{N}_.\\-]+/[\\p{L}\\p{N}_./\\- \\t]+?\\.(?i:\(extAlt))(?![\\p{L}\\p{N}])",
+            pattern: "(?<![\\p{L}\\p{N}_/~])(?:\\./|\\.\\./)*[\\p{L}\\p{N}_.\\-]+/[\\p{L}\\p{N}_./\\- \\t]+?\\.(?i:\(extAlt))(?![/\\p{L}\\p{N}])",
             options: []
         )
         // Bare filename: stem ≥1 character, alphanumeric/_/-/., must be standalone
@@ -356,7 +356,11 @@ class PathDetector {
     /// `contextDirectories` are the folders a relative fragment is tried in
     /// (the terminal's working directory and the like), closest first.
     func detectAll(_ text: String, contextDirectories: [URL] = []) -> [DetectedPath] {
-        let trimmed = unescapingShell(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        var trimmed = unescapingShell(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        if trimmed.count >= 2, let quote = trimmed.first, ["'", "\"", "`"].contains(quote),
+           trimmed.last == quote, !trimmed.dropFirst().dropLast().contains(quote) {
+            trimmed = String(trimmed.dropFirst().dropLast())
+        }
         guard !trimmed.isEmpty else { return [] }
 
         Logger.info("PathDetector: scanning text='\(Logger.redact(truncate(trimmed)))'")
@@ -381,7 +385,7 @@ class PathDetector {
         }
 
         func hasConcrete(_ paths: [DetectedPath]) -> Bool { paths.contains { $0.url != nil } }
-        var results = collectAll(in: joiningWrappedMediaURLs(trimmed))
+        var results = collectAll(in: selectionText(joiningWrappedMediaURLs(trimmed)))
         if !hasConcrete(results) {
             // Editors with soft-wrap and multi-line OCR output frequently
             // break a long URL/path in the middle. Retry with line breaks and
@@ -488,6 +492,15 @@ class PathDetector {
             hits.append(Hit(range: m.range, str: ns.substring(with: m.range), priority: 4))
         }
 
+        for match in Self.rootedFileToken.matches(in: text, range: full) {
+            let range = (1..<match.numberOfRanges).map { match.range(at: $0) }.first { $0.location != NSNotFound }!
+            let token = ns.substring(with: range)
+            let path = token.hasPrefix("file://") ? parseLenientURL(token)?.path : UserHome.expandingTilde(token)
+            if let path, (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                hits.append(Hit(range: range, str: token, priority: 0))
+            }
+        }
+
         hits.sort {
             if $0.range.location != $1.range.location {
                 return $0.range.location < $1.range.location
@@ -571,12 +584,21 @@ class PathDetector {
             }
         }
 
+        let parentNames = Set(results.compactMap(\.url).filter(\.isFileURL).flatMap {
+            $0.deletingLastPathComponent().pathComponents.map { $0.lowercased() }
+        })
+        results.removeAll { path in
+            guard case .webPage(let url) = path, let host = url.host, parentNames.contains(host.lowercased()),
+                  url.path.isEmpty || url.path == "/" else { return false }
+            return !text.localizedCaseInsensitiveContains("://" + host)
+        }
         let maxBareCandidates = 16
         var bareCount = 0
         bareFilenameRegex.enumerateMatches(in: text, options: [], range: full) { m, _, stop in
             guard let m = m else { return }
             guard !consumed.intersects(integersIn: m.range.location..<NSMaxRange(m.range)) else { return }
             let token = ns.substring(with: m.range(at: 1))
+            if parentNames.contains(token.lowercased()) { return }
             // A table can spell one link as "name.gif (folder/name.gif)"
             // or "[name.gif](folder/name.gif)". Only resolve the target.
             if NSMaxRange(m.range) > NSMaxRange(m.range(at: 1)),
@@ -741,7 +763,6 @@ class PathDetector {
     /// on its extension.  Public so AppDelegate can reuse it when rehydrating
     /// Spotlight results.
     func localKind(for path: String) -> DetectedPath {
-        let ext = (path as NSString).pathExtension.lowercased()
         let url = URL(fileURLWithPath: path)
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
@@ -749,6 +770,12 @@ class PathDetector {
             let isPackage = (try? url.resourceValues(forKeys: [.isPackageKey]).isPackage) ?? false
             if !isPackage { return .localFolder(url) }
         }
+        return fileKind(for: url)
+    }
+
+    /// The resolver already checked that this URL denotes a file.
+    func fileKind(for url: URL) -> DetectedPath {
+        let ext = url.pathExtension.lowercased()
         if videoExtensions.contains(ext)    { return .localVideo(url) }
         if ImageFormatSupport.supports(extension: ext) { return .localImage(url) }
         if markdownExtensions.contains(ext) { return .localMarkdown(url) }
@@ -839,7 +866,7 @@ class PathDetector {
     /// for selections with no concrete hits cannot recover it.
     private func joiningWrappedMediaURLs(_ text: String) -> String {
         guard text.contains(where: \.isNewline) else { return text }
-        var lines = text.components(separatedBy: .newlines)
+        var lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: .newlines)
         for index in lines.indices.dropFirst() {
             let fragment = lines[index].trimmingCharacters(in: .whitespaces)
             guard !fragment.isEmpty, !fragment.contains(where: \.isWhitespace),
@@ -868,6 +895,32 @@ class PathDetector {
         return lines.joined(separator: "\n")
     }
 
+    private static let rootedFileToken = try! NSRegularExpression(pattern:
+        #"[\x22'`]((?:file://|~/|/)[^\x22'`\r\n]+)[\x22'`]|(?<![\p{L}\p{N}_./:~%-])((?:file://|~/|/)[^\s\x22'<>()\[\]{},;`]+)"#)
+
+    // Recognize the columns, rather than stripping leading numbers from every filename.
+    private static let listingPrefix = try! NSRegularExpression(pattern:
+        #"(?im)^[ \t]*(?:[-dlbcps][-rwxsStT]{9}\S*[ \t]+\d+[ \t]+\S+[ \t]+\S+[ \t]+[\d,.]+[ \t]+(?:\S+[ \t]+\d{1,2}[ \t]+(?:\d{1,2}:\d{2}(?::\d{2})?|\d{4})|\d{4}-\d\d-\d\d[ \t]+\d\d:\d\d)|(?:-[a-z-]{4,6}[ \t]+)?\d{1,4}[-/]\d{1,2}[-/]\d{1,4}[ \t]+\d{1,2}:\d{2}(?:[ \t]*[ap]m)?[ \t]+[\d,.]+)[ \t]+"#)
+
+    private func selectionText(_ text: String) -> String {
+        let clean = Self.listingPrefix.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
+        let lines = clean.components(separatedBy: "\n")
+        var joined: [String] = []
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+            let tail = line.trimmingCharacters(in: .whitespaces)
+            if line.first?.isWhitespace == true, let head = joined.last,
+               let last = head.last, last.isLetter || last.isNumber || "._-/".contains(last),
+               !supportsExtension((head as NSString).pathExtension),
+               bareFilenameRegex.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail))?.range.location == 0 {
+                joined[joined.count - 1] += tail
+            } else {
+                joined.append(line)
+            }
+        }
+        return joined.joined(separator: "\n")
+    }
+
     private func unwrapLines(_ text: String) -> String {
         return text
             .components(separatedBy: .newlines)
@@ -894,8 +947,7 @@ class PathDetector {
             let ext = (path as NSString).pathExtension.lowercased()
             return localSupportedExtensions.contains(ext)
         }
-        let ext = (path as NSString).pathExtension.lowercased()
-        return localSupportedExtensions.contains(ext)
+        return true
     }
 
     private func collectFolderHits(in text: String, range: NSRange) -> [(range: NSRange, str: String)] {

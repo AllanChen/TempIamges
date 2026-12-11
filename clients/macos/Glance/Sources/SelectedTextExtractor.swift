@@ -22,7 +22,16 @@ enum ShellDirectories {
 
     /// Directory field in the nearest user@host shell prompt above the selection.
     static func promptDirectory(in precedingText: String) -> String? {
-        for line in precedingText.components(separatedBy: .newlines).reversed() {
+        for line in precedingText.components(separatedBy: .newlines).suffix(600).reversed() {
+            // PowerShell Core and recursive ls headers can identify a directory
+            // even when the terminal does not expose its current directory via AX.
+            let value = line.trimmingCharacters(in: .whitespaces)
+            for prefix in ["Directory:", "目录:", "目录："] where value.hasPrefix(prefix) {
+                let path = value.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)
+                if path.hasPrefix("/") || path.hasPrefix("~/") { return path }
+            }
+            if value.hasPrefix("PS /"), let end = value.firstIndex(of: ">") { return String(value[value.index(value.startIndex, offsetBy: 3)..<end]) }
+            if value.hasPrefix("/"), value.hasSuffix(":") { return String(value.dropLast()) }
             let fields = line.split(maxSplits: 1, whereSeparator: { $0.isWhitespace })
             guard fields.count == 2, fields[0].contains("@"),
                   let marker = fields[1].range(of: #"\s[%$#](?:\s|$)"#, options: .regularExpression) else { continue }

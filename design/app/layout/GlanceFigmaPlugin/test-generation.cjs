@@ -138,6 +138,47 @@ const names = [
 ];
 
 (async () => {
+  const tabPages = [node('PAGE'), node('PAGE')];
+  const tabRefs = tabPages.map(themePage => {
+    const ref = node('FRAME');
+    themePage.appendChild(ref);
+    return ref;
+  });
+  figma.getNodeByIdAsync = async id => ({ '30:4453': tabRefs[0], '21:957': tabRefs[1] })[id];
+  figma.setCurrentPageAsync = async destination => { figma.currentPage = destination; };
+  for (let run = 0; run < 2; run++) {
+    await figma.ui.onmessage({ type: 'open-file-tab-preview' });
+    for (const themePage of tabPages) {
+      const states = themePage.children.filter(child => child.name.startsWith('Content Viewer · File tabs /'));
+      assert.equal(states.length, 2);
+      for (const [active, state] of states.entries()) {
+        const tabs = state.children.filter(child => child.name.startsWith('Tab /'));
+        assert.equal(tabs.length, 2);
+        assert.ok(tabs.every(tab => tab.children.some(child => child.name === 'File type icon')));
+        assert.ok(tabs.every(tab => tab.children.some(child => child.name === 'Filename')));
+        assert.ok(tabs[active].fills.length && !tabs[1 - active].fills.length);
+        const selected = tabs[active];
+        const feet = selected.children.filter(child => child.name.startsWith('Tab foot /'));
+        assert.deepEqual(feet.map(foot => foot.x), [-9, selected.width]);
+        assert.ok(feet.every(foot => foot.y === selected.height - 9 && foot.fills === selected.fills));
+        assert.equal(selected.clipsContent, false);
+        assert.equal(selected.topLeftRadius, 12);
+        assert.ok(!tabs[1 - active].children.some(child => child.name.startsWith('Tab foot /')));
+        // Simulate the older square-bottom design on one existing screen.
+        if (run === 0 && active === 1) {
+          feet.forEach(foot => foot.remove());
+          selected.clipsContent = true;
+        }
+        assert.equal(tabs[1 - active].reactions[0].actions[0].destinationId, states[1 - active].id);
+        assert.equal(state.findOne(child => child.name === 'File path').characters,
+                     '/private/tmp/' + tabs[active].name.slice(6));
+      }
+    }
+    assert.equal(figma.currentPage, tabPages[0]);
+  }
+  figma.currentPage = page;
+  delete figma.getNodeByIdAsync;
+  delete figma.setCurrentPageAsync;
   const beforePhoto = node('RECTANGLE');
   beforePhoto.id = '38:3354';
   beforePhoto.name = 'input-09672AEE-FC4D-4116-B8F9-20E27300A34F 1';

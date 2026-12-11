@@ -89,6 +89,8 @@ final class PeekMiniPanel: NSPanel {
     private var infos: [MediaInfo] = []
     private var loaded: [LoadedMedia?] = []
     private var failed: Set<Int> = []
+    private var awaitingSearchResults = false
+    private var reportedLoad = false
     private var focused = 0
     private var generation = 0
     private var videoCodecs: [URL: String] = [:]
@@ -169,30 +171,40 @@ final class PeekMiniPanel: NSPanel {
     }
 
     /// Loads `paths` (images and/or videos) and shows them as they arrive.
-    func show(paths: [DetectedPath], infos: [MediaInfo], anchor: PeekMiniAnchor) {
+    func show(paths: [DetectedPath], infos: [MediaInfo], anchor: PeekMiniAnchor, accumulating: Bool = false) {
         guard !infos.isEmpty else { return }
         resetMedia()
-        let token = generation
         self.anchor = anchor
-        self.paths = paths
-        self.infos = infos
-        loaded = Array(repeating: nil, count: infos.count)
+        awaitingSearchResults = accumulating
         content = .media
-        render()
+        appendSearchResults(paths: paths, infos: infos)
         present()
+    }
 
-        var reported = false
-        loader.loadMedia(from: paths, onProgress: { [weak self] index, media in
-            guard let self, token == self.generation, index < self.loaded.count else { return }
+    func appendSearchResults(paths: [DetectedPath], infos: [MediaInfo]) {
+        guard case .media = content, paths.count == infos.count, !infos.isEmpty else { return }
+        let token = generation
+        let start = self.infos.count
+        self.paths += paths
+        self.infos += infos
+        loaded += Array(repeating: nil, count: infos.count)
+        if start == 1, self.infos.count > 1 {
+            stopPlayer()
+            if case .video(let url, _, _) = loaded[0] { loadVideoThumbnail(url, token: token) }
+        }
+        render()
+        loader.loadMedia(from: paths, onProgress: { [weak self] offset, media in
+            guard let self, token == self.generation else { return }
+            let index = start + offset
             if let media {
                 self.loaded[index] = media
                 if case .video(let url, _, _) = media {
                     self.probeCodec(url, token: token)
                     if self.infos.count > 1 { self.loadVideoThumbnail(url, token: token) }
                 }
-                if !reported {
-                    reported = true
-                    self.onLoadFinished?(true, paths)
+                if !self.reportedLoad {
+                    self.reportedLoad = true
+                    self.onLoadFinished?(true, self.paths)
                 }
             } else {
                 self.failed.insert(index)
@@ -200,16 +212,22 @@ final class PeekMiniPanel: NSPanel {
             self.render()
         }, onComplete: { [weak self] in
             guard let self, token == self.generation else { return }
-            guard !reported else { return }
-            reported = true
-            let info = self.infos[self.focused]
-            self.showFailure(name: info.filename, meta: Self.location(of: info),
-                             title: "Can't open this file".localized,
-                             message: self.failureMessage?(info.url) ?? "",
-                             retryTitle: "Try again".localized, revealURL: info.revealURL,
-                             artwork: FileTypeIcon.artwork(for: info))
-            self.onLoadFinished?(false, paths)
+            self.reportFailureIfFinished()
         })
+    }
+
+    func finishSearchResults() {
+        awaitingSearchResults = false
+        reportFailureIfFinished()
+    }
+
+    private func reportFailureIfFinished() {
+        guard !awaitingSearchResults, !reportedLoad, !infos.isEmpty, failed.count == infos.count else { return }
+        let info = infos[focused], failedPaths = paths
+        showFailure(name: info.filename, meta: Self.location(of: info),
+                    title: "Can't open this file".localized, message: failureMessage?(info.url) ?? "",
+                    retryTitle: "Try again".localized, revealURL: info.revealURL, artwork: FileTypeIcon.artwork(for: info))
+        onLoadFinished?(false, failedPaths)
     }
 
     /// Supplies the explanation for a file that exists but couldn't be read.
@@ -249,6 +267,8 @@ final class PeekMiniPanel: NSPanel {
     }
 
     private func resetMedia() {
+        reportedLoad = false
+        awaitingSearchResults = false
         generation &+= 1
         content = .idle
         stopPlayer()

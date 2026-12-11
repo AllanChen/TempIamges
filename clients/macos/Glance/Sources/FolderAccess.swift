@@ -32,6 +32,11 @@ final class FolderAccess {
     private let lock = NSLock()
     private var roots: [String] = []
 
+    var searchRoots: [URL] {
+        lock.lock(); defer { lock.unlock() }
+        return roots.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    }
+
     var hasAnyGrant: Bool {
         lock.lock(); defer { lock.unlock() }
         return !roots.isEmpty

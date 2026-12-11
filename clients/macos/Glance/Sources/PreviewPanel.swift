@@ -6,11 +6,18 @@ class PreviewPanel: NSPanel {
     var onInspectImages: (([MediaInfo], [LoadedMedia?], Int) -> Void)?
     var onInspectVideos: (([MediaInfo], Int) -> Void)?
     var onDismiss: (() -> Void)?
+    var onSelectFile: ((URL) -> Void)?
     // MARK: - Layout constants
     private let panelCornerRadius: CGFloat = PanelStyle.Radius.window
     /// Title bar for the multi-item and document layouts. The single image
     /// Peek has no title bar: its identity and actions live in the tile footer.
-    private var headerHeight: CGFloat { currentMode == .singleCard ? 0 : PanelStyle.titlebarHeight }
+    private var headerHeight: CGFloat {
+        switch currentMode {
+        case .singleCard: return 0
+        case .fileTabs: return FileTabsBar.height
+        default: return PanelStyle.titlebarHeight
+        }
+    }
     /// Fixed width for single-card view; height follows a 9:16 portrait ratio.
     private let singleCardWidth: CGFloat = 320
     private var singleCardImageHeight: CGFloat { singleCardWidth * 16 / 9 }
@@ -26,27 +33,7 @@ class PreviewPanel: NSPanel {
     private let insetHorizontalPad: CGFloat = 16  // space between image and dark inset sides
     private let insetBottomPad: CGFloat = 10
 
-    private let splitTotalWidth: CGFloat = 652
-    private let splitMaxHeight: CGFloat = 939
-    private let splitItemHeight: CGFloat = 64
-    private let splitItemSpacing: CGFloat = 2
-    private let splitSidebarPad: CGFloat = 8
-    private let splitSelectionIndicatorWidth: CGFloat = 3
-    private let splitSidebarMinWidth: CGFloat = 120
-    private let splitSidebarMaxWidth: CGFloat = 400
-    private let splitterWidth: CGFloat = 4
-    /// Height of the identity toolbar pinned above the split-view content area.
-    private let splitToolbarHeight: CGFloat = PanelStyle.toolbarHeight
-    private var userSidebarWidth: CGFloat {
-        get {
-            let saved = UserDefaults.standard.double(forKey: "PreviewPanelSidebarWidth")
-            return saved > 0 ? saved : 180
-        }
-        set {
-            UserDefaults.standard.set(newValue, forKey: "PreviewPanelSidebarWidth")
-        }
-    }
-
+    private let singleContentSize = NSSize(width: 652, height: 939)
     // Local aliases keep the layout code readable while all actual colour
     // decisions live in PanelStyle's Quiet Darkroom palette.
     fileprivate static let panelBackground   = NSColor.clear
@@ -159,28 +146,11 @@ class PreviewPanel: NSPanel {
     private weak var singlePinBtn: NSButton?
     private weak var loginButton: NSButton?
     private weak var navBarView: NSView?
-    private weak var splitSidebarScrollView: NSScrollView?
-    private weak var splitSidebarDocView: NSView?
-    private weak var splitContentView: NSView?
-    private weak var splitSidebarContainer: NSView?
-    private var splitSidebarItems: [SplitSidebarItem] = []
+    private weak var fileTabs: FileTabsBar?
+    private weak var previewBody: NSView?
     private weak var selectedDocumentView: FileContentView?
     // Preserve unsaved text when navigating between results in this panel.
     private var editedDocuments: [URL: FileContentView] = [:]
-    private weak var splitterView: NSView?
-    /// Identity toolbar pinned above the split-view content area, plus its
-    /// child labels. Mirrors ContentViewerWindow's chrome.
-    private weak var splitToolbar: NSView?
-    private weak var splitToolbarTitle: NSTextField?
-    private weak var splitToolbarSubtitle: NSTextField?
-    /// Media/webview area below the toolbar. Its subviews are cleared and
-    /// rebuilt on every selection change (the toolbar, a sibling, survives).
-    private weak var splitContentBody: NSView?
-    /// Folder button in the split-view toolbar. Reveals the currently-selected
-    /// file in Finder.
-    private weak var splitFolderBtn: NSButton?
-    private weak var splitCompareBtn: NSButton?
-
     /// When pinned, hidePanel() is ignored and the close (X) button shows.
     /// New previews via showLoading() reset this to false.
     private var isPinned: Bool = false
@@ -210,7 +180,7 @@ class PreviewPanel: NSPanel {
         }
     }
 
-    private enum Mode { case singleCard, imageGrid, splitView, contentOnly }
+    private enum Mode { case singleCard, imageGrid, fileTabs, contentOnly }
 
     init() {
         super.init(
@@ -268,7 +238,7 @@ class PreviewPanel: NSPanel {
             guard self.inLiveResize else { return }
             self.hasUserResized = true
             self.userSetSize = self.frame.size
-            self.updateSplitView()
+            self.updateContentOnlyLayout()
         }
     }
 
@@ -305,7 +275,7 @@ class PreviewPanel: NSPanel {
         if infos.allSatisfy({ $0.kind == .image }) {
             return .imageGrid
         }
-        return .splitView
+        return .fileTabs
     }
 
     deinit {
@@ -332,7 +302,7 @@ class PreviewPanel: NSPanel {
 
     // MARK: - Public API
 
-    func showLoading(infos: [MediaInfo], at mouseLocation: NSPoint) {
+    func showLoading(infos: [MediaInfo], at mouseLocation: NSPoint, accumulating: Bool = false) {
         guard !infos.isEmpty else {
             forceHidePanel()
             return
@@ -342,7 +312,7 @@ class PreviewPanel: NSPanel {
         startFollowingContentPanel()
         teardownTiles()
         anchorPoint = mouseLocation
-        currentMode = determineMode(for: infos)
+        currentMode = accumulating ? .fileTabs : determineMode(for: infos)
         currentInfos = infos
         selectedIndex = 0
 
@@ -449,7 +419,7 @@ class PreviewPanel: NSPanel {
                 if tiles.indices.contains(index) { tiles[index].setFailed(message: failedMessage) }
             }
 
-        case .splitView, .contentOnly:
+        case .fileTabs, .contentOnly:
             guard index < currentInfos.count else { return }
 
             if let m = media {
@@ -460,14 +430,7 @@ class PreviewPanel: NSPanel {
                 updatedInfo.duration = m.info.duration
                 updatedInfo.applicationIcon = m.info.applicationIcon
                 currentInfos[index] = updatedInfo
-                if currentMode == .splitView, index < splitSidebarItems.count {
-                    splitSidebarItems[index].updateInfo(currentInfos[index])
-                    if case .image(let img, _) = m {
-                        splitSidebarItems[index].setThumbnail(img)
-                    } else if let icon = m.info.applicationIcon {
-                        splitSidebarItems[index].setThumbnail(icon)
-                    }
-                }
+                fileTabs?.updateIcon(for: updatedInfo, at: index)
                 if index == selectedIndex, let contentTile = tiles.first {
                     contentTile.setLoaded(m)
                 }
@@ -478,7 +441,7 @@ class PreviewPanel: NSPanel {
                 }
             }
 
-            updateSplitView()
+            updateContentOnlyLayout()
         }
     }
 
@@ -496,10 +459,7 @@ class PreviewPanel: NSPanel {
             tiles[index].updateInfo(info)
         case .imageGrid:
             if tiles.indices.contains(index) { tiles[index].updateInfo(info) }
-        case .splitView:
-            if index < splitSidebarItems.count {
-                splitSidebarItems[index].updateInfo(info)
-            }
+        case .fileTabs:
             if index == selectedIndex, let contentTile = tiles.first {
                 contentTile.updateInfo(info)
             }
@@ -592,7 +552,7 @@ class PreviewPanel: NSPanel {
         switch currentMode {
         case .singleCard:  return buildSingleCard(info: infos[0])
         case .imageGrid:   return buildImageGrid(infos: infos)
-        case .splitView:   return buildSplitView(infos: infos)
+        case .fileTabs:   return buildTabbedBody()
         case .contentOnly: return buildContentOnlyView(info: infos[0])
         }
     }
@@ -601,7 +561,7 @@ class PreviewPanel: NSPanel {
         teardownTiles()
         currentMode = determineMode(for: infos)
         currentInfos = infos
-        selectedIndex = currentMode == .splitView ? -1 : 0
+        selectedIndex = currentMode == .fileTabs ? -1 : 0
         return buildContainer(infos: infos)
     }
 
@@ -646,133 +606,27 @@ class PreviewPanel: NSPanel {
         return view
     }
 
-    private func buildSplitView(infos: [MediaInfo]) -> NSView {
-        let sidebarW = userSidebarWidth
-        let splitterW = splitterWidth
-        let contentW = splitTotalWidth - sidebarW - splitterW
-        let totalW = splitTotalWidth
+    private func buildTabbedBody() -> NSView {
+        let body = NSView(frame: NSRect(x: 0, y: 0, width: 864, height: 580 - FileTabsBar.height))
+        previewBody = body
+        selectFile(at: 0)
+        return body
+    }
 
-        let itemH = splitItemHeight
-        let spacing = splitItemSpacing
-        let sidebarTotalH = CGFloat(infos.count) * (itemH + spacing) + splitSidebarPad * 2
-        let sidebarH = min(sidebarTotalH, splitMaxHeight)
-        let contentH = sidebarH
-
-        let container = NSView(frame: NSRect(x: 0, y: 0, width: totalW, height: contentH))
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.clear.cgColor
-        container.autoresizingMask = [.width, .height]
-
-        let sidebarContainer = NSView(frame: NSRect(x: 0, y: 0, width: sidebarW, height: contentH))
-        sidebarContainer.wantsLayer = true
-        sidebarContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        sidebarContainer.layer?.masksToBounds = true
-        sidebarContainer.autoresizingMask = [.height]
-
-        let scrollView = NSScrollView(frame: sidebarContainer.bounds)
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-        scrollView.hasHorizontalScroller = false
-        PanelStyle.styleScrollers(in: scrollView)
-        scrollView.drawsBackground = false
-        scrollView.borderType = .noBorder
-        scrollView.autohidesScrollers = true
-        sidebarContainer.addSubview(scrollView)
-        splitSidebarScrollView = scrollView
-
-        let docView = FlippedDocView(frame: NSRect(x: 0, y: 0, width: sidebarW, height: sidebarTotalH))
-        splitSidebarDocView = docView
-
-        var newItems: [SplitSidebarItem] = []
-        for (i, info) in infos.enumerated() {
-            let y = splitSidebarPad + CGFloat(i) * (itemH + spacing)
-            let item = SplitSidebarItem(info: info, frame: NSRect(x: splitSidebarPad, y: y,
-                                                                   width: sidebarW - splitSidebarPad * 2,
-                                                                   height: itemH))
-            item.onSelect = { [weak self] in
-                self?.selectSplitItem(at: i)
-            }
-            docView.addSubview(item)
-            newItems.append(item)
-        }
-        scrollView.documentView = docView
-        docView.scroll(NSPoint(x: 0, y: 0))
-
-        let splitter = SplitterView(frame: NSRect(x: sidebarW, y: 0, width: splitterW, height: contentH))
-        splitter.autoresizingMask = [.minXMargin, .height]
-        splitter.onDrag = { [weak self] delta in
-            self?.handleSplitterDrag(delta: delta)
-        }
-        container.addSubview(splitter)
-        splitterView = splitter
-
-        let contentView = NSView(frame: NSRect(x: sidebarW + splitterW, y: 0, width: contentW, height: contentH))
-        contentView.wantsLayer = true
-        contentView.layer?.backgroundColor = Self.darkInset.cgColor
-        contentView.layer?.masksToBounds = true
-        contentView.autoresizingMask = [.width, .height]
-        splitContentView = contentView
-
-        // Identity toolbar pinned to the top of the content panel: filename
-        // over a mono path·modified line on the left, Reveal-in-Finder on the
-        // right — the Peek footer's identity row. Sits as a sibling of the
-        // media body so it survives the per-selection rebuild.
-        let toolbar = NSView(frame: NSRect(x: 0, y: contentH - splitToolbarHeight,
-                                           width: contentW, height: splitToolbarHeight))
-        toolbar.wantsLayer = true
-        toolbar.layer?.backgroundColor = Self.resolvedCG(PanelStyle.surface)
-        toolbar.autoresizingMask = [.width, .minYMargin]
-        Peek.addRule(to: toolbar, edge: .minY)
-
-        let titleLbl = Peek.label("", font: PanelStyle.inspectFont(ofSize: 13, weight: .medium),
-                                  color: PanelStyle.textPrimary)
-        titleLbl.lineBreakMode = .byTruncatingMiddle
-        titleLbl.autoresizingMask = [.width]
-        toolbar.addSubview(titleLbl)
-        splitToolbarTitle = titleLbl
-
-        let subtitleLbl = Peek.label("", font: PanelStyle.monoFont(ofSize: 11), color: PanelStyle.textTertiary)
-        subtitleLbl.lineBreakMode = .byTruncatingHead   // keep the path tail
-        subtitleLbl.autoresizingMask = [.width]
-        toolbar.addSubview(subtitleLbl)
-        splitToolbarSubtitle = subtitleLbl
-
-        let folderBtn = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
-                                       target: self, action: #selector(revealSelectedFile))
-        folderBtn.autoresizingMask = [.minXMargin]
-        toolbar.addSubview(folderBtn)
-        splitFolderBtn = folderBtn
-
-        let compareBtn = PeekIconButton(symbol: "rectangle.split.2x1", tooltip: "Compare videos".localized,
-                                        target: self, action: #selector(splitCompareTapped))
-        compareBtn.acceptsFirstClick = false
-        compareBtn.autoresizingMask = [.minXMargin]
-        compareBtn.isHidden = infos.count != 2 || !infos.allSatisfy({ $0.kind == .video })
-        toolbar.addSubview(compareBtn)
-        splitCompareBtn = compareBtn
-
-        contentView.addSubview(toolbar)
-        splitToolbar = toolbar
-
-        // Media/webview body fills the area below the toolbar.
-        let body = NSView(frame: NSRect(x: 0, y: 0, width: contentW,
-                                        height: contentH - splitToolbarHeight))
-        body.autoresizingMask = [.width, .height]
-        contentView.addSubview(body)
-        splitContentBody = body
-
-        container.addSubview(sidebarContainer)
-        container.addSubview(contentView)
-
-        layoutSplitToolbar()
-
-        splitSidebarContainer = sidebarContainer
-        splitSidebarItems = newItems
-        if !splitSidebarItems.isEmpty {
-            selectSplitItem(at: 0)
-        }
-
-        return container
+    func appendSearchResults(_ infos: [MediaInfo]) {
+        guard currentMode == .fileTabs, !infos.isEmpty else { return }
+        currentInfos.append(contentsOf: infos)
+        fileTabs?.append(infos)
+        if selectedDocumentView == nil { showTabActions() }
+        guard let fileTabs, !inLiveResize, let visible = screen?.visibleFrame else { return }
+        let width = fileTabs.preferredWindowWidth(current: frame.width, screenWidth: visible.width)
+        guard width > frame.width else { return }
+        var expanded = frame
+        expanded.origin.x = max(visible.minX, min(frame.midX - width / 2, visible.maxX - width))
+        expanded.size.width = width
+        isApplyingProgrammaticFrame = true
+        defer { isApplyingProgrammaticFrame = false }
+        setFrame(expanded, display: true)
     }
 
     private func buildImageGrid(infos: [MediaInfo]) -> NSView {
@@ -837,8 +691,8 @@ class PreviewPanel: NSPanel {
     }
 
     private func buildContentOnlyView(info: MediaInfo) -> NSView {
-        let contentW = splitTotalWidth
-        let contentH: CGFloat = splitMaxHeight
+        let contentW = singleContentSize.width
+        let contentH = singleContentSize.height
 
         let container = NSView(frame: NSRect(x: 0, y: 0, width: contentW, height: contentH))
         container.wantsLayer = true
@@ -849,89 +703,56 @@ class PreviewPanel: NSPanel {
         let contentView = NSView(frame: container.bounds)
         contentView.autoresizingMask = [.width, .height]
         container.addSubview(contentView)
-        splitContentView = contentView
+        previewBody = contentView
 
         loadContent(for: info, into: contentView)
 
         return container
     }
 
-    private func selectSplitItem(at index: Int) {
-        guard currentInfos.indices.contains(index), let body = splitContentBody,
-              let pane = splitContentView else { return }
+    private func selectFile(at index: Int) {
+        guard currentInfos.indices.contains(index), let body = previewBody else { return }
         if selectedIndex == index && !body.subviews.isEmpty { return }
         if let document = selectedDocumentView, currentInfos.indices.contains(selectedIndex) {
-            let url = currentInfos[selectedIndex].url
-            editedDocuments[url] = document.isDirty ? document : nil
+            editedDocuments[currentInfos[selectedIndex].url] = document.isDirty ? document : nil
+            document.onTabActionsResized = nil
         }
         selectedIndex = index
-        for (i, item) in splitSidebarItems.enumerated() {
-            item.isSelected = (i == index)
-        }
         for tile in tiles { tile.teardown() }
         tiles.removeAll()
         body.subviews.forEach { $0.removeFromSuperview() }
         selectedDocumentView = nil
-
-        let info = currentInfos[index]
-        splitToolbar?.isHidden = info.opensInViewer
-        let toolbarHeight = info.opensInViewer ? 0 : splitToolbarHeight
-        body.frame = NSRect(x: 0, y: 0, width: pane.bounds.width,
-                            height: max(0, pane.bounds.height - toolbarHeight))
-        if !info.opensInViewer { updateSplitToolbar(for: info) }
-        loadContent(for: info, into: body)
-
-        if let docView = splitSidebarDocView,
-           index < splitSidebarItems.count {
-            docView.scrollToVisible(splitSidebarItems[index].frame)
-        }
+        loadContent(for: currentInfos[index], into: body)
+        fileTabs?.select(index)
+        showTabActions()
     }
 
-    /// Refresh the split-view toolbar's identity (filename + path·modified)
-    /// for the given selection, and hide the folder button for remote items.
-    private func updateSplitToolbar(for info: MediaInfo) {
-        splitToolbarTitle?.stringValue = info.filename
-        splitToolbarSubtitle?.stringValue = ContentViewerWindow.subtitleString(for: info.url)
-        splitToolbarSubtitle?.toolTip = info.isLocal ? info.url.path : info.url.absoluteString
-        // The folder button only makes sense for files that exist on disk.
-        splitFolderBtn?.isHidden = info.revealURL == nil
-        layoutSplitToolbar()
-    }
-
-    /// Position the toolbar's identity labels (filename over subtitle) and the
-    /// right-aligned folder button within the current toolbar width.
-    private func layoutSplitToolbar() {
-        guard let toolbar = splitToolbar else { return }
-        let barW = toolbar.bounds.width
-        let barH = toolbar.bounds.height
-        let leftMargin: CGFloat = PanelStyle.Space.l
-        let rightMargin: CGFloat = PanelStyle.Space.s
-        let folderSize: CGFloat = Peek.iconButtonSide
-        let labelGap: CGFloat = 10
-
-        let folderHidden = splitFolderBtn?.isHidden ?? true
-        let folderX = barW - rightMargin - folderSize
-        splitFolderBtn?.frame = NSRect(x: folderX, y: (barH - folderSize) / 2,
-                                       width: folderSize, height: folderSize)
-
-        let compareHidden = splitCompareBtn?.isHidden ?? true
-        let compareX = folderX - (compareHidden ? 0 : folderSize + labelGap)
-        splitCompareBtn?.frame = NSRect(x: compareX, y: (barH - folderSize) / 2,
-                                        width: folderSize, height: folderSize)
-
-        let identityRight: CGFloat
-        if !compareHidden {
-            identityRight = compareX - labelGap
-        } else if !folderHidden {
-            identityRight = folderX - labelGap
-        } else {
-            identityRight = barW - rightMargin
+    private func showTabActions() {
+        guard let fileTabs, currentInfos.indices.contains(selectedIndex) else { return }
+        if let document = selectedDocumentView, let actions = document.tabActions {
+            document.onTabActionsResized = { [weak fileTabs] in fileTabs?.needsLayout = true }
+            fileTabs.showActions(actions)
+            return
         }
-        let identityWidth = max(60, identityRight - leftMargin)
-        // Figma footer identity block: 13pt name (16) + 3 + 11pt mono line (14).
-        let titleY = floor(barH - (barH - 33) / 2 - 16)
-        splitToolbarTitle?.frame    = NSRect(x: leftMargin, y: titleY, width: identityWidth, height: 16)
-        splitToolbarSubtitle?.frame = NSRect(x: leftMargin, y: titleY - 3 - 14, width: identityWidth, height: 14)
+        let actions = NSView()
+        var x: CGFloat = 0
+        if currentInfos.count == 2 && currentInfos.allSatisfy({ $0.kind == .video }) {
+            let compare = PeekIconButton(symbol: "rectangle.split.2x1", tooltip: "Compare videos".localized,
+                                         target: self, action: #selector(splitCompareTapped))
+            compare.acceptsFirstClick = false
+            compare.frame.origin = NSPoint(x: x, y: 8)
+            actions.addSubview(compare)
+            x += Peek.iconButtonSide + 4
+        }
+        if currentInfos[selectedIndex].revealURL != nil {
+            let reveal = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
+                                        target: self, action: #selector(revealSelectedFile))
+            reveal.frame.origin = NSPoint(x: x, y: 8)
+            actions.addSubview(reveal)
+            x += Peek.iconButtonSide
+        }
+        actions.setFrameSize(NSSize(width: x + 16, height: 44))
+        fileTabs.showActions(actions)
     }
 
     @objc private func revealSelectedFile() {
@@ -973,7 +794,8 @@ class PreviewPanel: NSPanel {
 
         case .markdown, .text, .pdf, .webPage:
             let draft = editedDocuments.removeValue(forKey: info.url)
-            let document = draft ?? FileContentView(embedded: true)
+            let document = draft ?? FileContentView(chrome: currentMode == .fileTabs
+                ? .tabs(showsAddress: info.kind == .webPage) : .embedded)
             document.frame = container.bounds
             document.autoresizingMask = [.width, .height]
             container.addSubview(document)
@@ -991,55 +813,8 @@ class PreviewPanel: NSPanel {
         }
     }
 
-    private func updateSplitView() {
-        switch currentMode {
-        case .imageGrid:
-            break
-        case .splitView:
-            updateSplitViewLayout()
-        case .contentOnly:
-            updateContentOnlyLayout()
-        default:
-            break
-        }
-    }
-
-    private func updateSplitViewLayout() {
-        guard !splitSidebarItems.isEmpty else { return }
-
-        guard let root = contentView else { return }
-        let totalW = root.frame.width
-        let totalH = root.frame.height
-        let contentH = totalH - headerHeight
-
-        let sidebarW = userSidebarWidth
-        let splitterW = splitterWidth
-        let contentW = totalW - sidebarW - splitterW
-
-        let itemH = splitItemHeight
-        let spacing = splitItemSpacing
-        let sidebarTotalH = CGFloat(currentInfos.count) * (itemH + spacing) + splitSidebarPad * 2
-
-        navBarView?.frame = NSRect(x: 0, y: totalH - headerHeight,
-                                   width: totalW, height: headerHeight)
-
-        splitSidebarContainer?.frame = NSRect(x: 0, y: 0, width: sidebarW, height: contentH)
-        splitSidebarScrollView?.frame = NSRect(x: 0, y: 0, width: sidebarW, height: contentH)
-        splitSidebarDocView?.frame = NSRect(x: 0, y: 0, width: sidebarW, height: sidebarTotalH)
-        splitterView?.frame = NSRect(x: sidebarW, y: 0, width: splitterW, height: contentH)
-        splitContentView?.frame = NSRect(x: sidebarW + splitterW, y: 0, width: contentW, height: contentH)
-        // Toolbar/body follow via autoresizing; re-flow the labels for the new width.
-        layoutSplitToolbar()
-
-        for (i, item) in splitSidebarItems.enumerated() where i < currentInfos.count {
-            let y = splitSidebarPad + CGFloat(i) * (itemH + spacing)
-            item.frame = NSRect(x: splitSidebarPad, y: y,
-                                width: sidebarW - splitSidebarPad * 2, height: itemH)
-            item.updateInfo(currentInfos[i])
-        }
-    }
-
     private func updateContentOnlyLayout() {
+        guard currentMode == .contentOnly else { return }
         guard let root = contentView else { return }
         let totalW = root.frame.width
         let totalH = root.frame.height
@@ -1048,7 +823,7 @@ class PreviewPanel: NSPanel {
         navBarView?.frame = NSRect(x: 0, y: totalH - headerHeight,
                                    width: totalW, height: headerHeight)
 
-        splitContentView?.frame = NSRect(x: 0, y: 0, width: totalW, height: contentH)
+        previewBody?.frame = NSRect(x: 0, y: 0, width: totalW, height: contentH)
     }
 
     // MARK: - Navigation bar (fixed at top)
@@ -1057,10 +832,26 @@ class PreviewPanel: NSPanel {
         // `14 · Quick Preview` title bar: panel ink, hairline below, centered
         // Inter 13 title in text/2. The close control takes the traffic-light slot.
         let barHeight = max(headerHeight, 1)
-        let bar = NSView(frame: NSRect(x: 0, y: 0, width: width, height: barHeight))
+        let bar: NSView
+        if currentMode == .fileTabs {
+            let tabs = FileTabsBar(frame: NSRect(x: 0, y: 0, width: width, height: barHeight))
+            tabs.onSelect = { [weak self] index in
+                guard let self, self.currentInfos.indices.contains(index) else { return }
+                self.selectFile(at: index)
+                let info = self.currentInfos[index]
+                if info.isLocal, info.kind != .folder { self.onSelectFile?(info.url) }
+            }
+            fileTabs = tabs
+            tabs.append(currentInfos)
+            tabs.select(selectedIndex)
+            showTabActions()
+            bar = tabs
+        } else {
+            bar = NSView(frame: NSRect(x: 0, y: 0, width: width, height: barHeight))
+            Peek.addRule(to: bar, edge: .minY)
+        }
         bar.wantsLayer = true
         bar.layer?.backgroundColor = NSColor.clear.cgColor
-        Peek.addRule(to: bar, edge: .minY)
 
         let closeBtn = makeIconButton(symbol: "xmark", action: #selector(closeButtonTapped), tint: Self.textSecondary)
         closeBtn.toolTip = "Close".localized
@@ -1070,6 +861,7 @@ class PreviewPanel: NSPanel {
         closeBtn.tag = 1
         bar.addSubview(closeBtn)
         singleCloseBtn = closeBtn
+        if currentMode == .fileTabs { return bar }
 
         let title: String
         if currentInfos.count == 1,
@@ -1523,23 +1315,21 @@ class PreviewPanel: NSPanel {
             ?? NSSize(width: 400, height: 320)
         contentMinSize = NSSize(width: min(400, maximum.width), height: min(320, maximum.height))
         func usableSize(_ size: NSSize) -> NSSize {
-            ScreenManager.mediaWindowSize(preferred: size, minimum: contentMinSize, maximum: maximum)
-        }
-        if hasUserResized, let savedSize = userSetSize {
-            if let saved = savedPosition {
-                var frame = saved
-                frame.size = usableSize(savedSize)
-                setFrame(ScreenManager.shared.clampedToVisible(frame), display: true)
-            } else {
-                let frame = ScreenManager.shared.centeredFrame(for: usableSize(savedSize), near: anchorPoint)
-                setFrame(frame, display: true)
+            var result = ScreenManager.mediaWindowSize(preferred: size, minimum: contentMinSize, maximum: maximum)
+            if let fileTabs {
+                result.width = fileTabs.preferredWindowWidth(current: result.width, screenWidth: maximum.width)
             }
-        } else if let saved = savedPosition {
+            return result
+        }
+        let preferred = hasUserResized ? (userSetSize ?? contentSize) : contentSize
+        let size = usableSize(preferred)
+        if let saved = savedPosition {
             var frame = saved
-            frame.size = usableSize(contentSize)
+            frame.size = size
+            if fileTabs != nil { frame.origin.x = saved.midX - size.width / 2 }
             setFrame(ScreenManager.shared.clampedToVisible(frame), display: true)
         } else {
-            let frame = ScreenManager.shared.centeredFrame(for: usableSize(contentSize), near: anchorPoint)
+            let frame = ScreenManager.shared.centeredFrame(for: size, near: anchorPoint)
             setFrame(frame, display: true)
         }
     }
@@ -1552,20 +1342,11 @@ class PreviewPanel: NSPanel {
         singleHeaderTitle = nil
         singleCloseBtn = nil
         singlePinBtn = nil
-        splitSidebarScrollView = nil
-        splitSidebarDocView = nil
-        splitContentView = nil
-        splitSidebarContainer = nil
-        splitterView = nil
-        splitToolbar = nil
-        splitContentBody = nil
-        splitToolbarTitle = nil
-        splitToolbarSubtitle = nil
-        splitFolderBtn = nil
+        fileTabs = nil
+        previewBody = nil
         selectedDocumentView?.stopWebMedia()
         selectedDocumentView = nil
         editedDocuments.removeAll()
-        splitSidebarItems.removeAll()
         bottomFilenameLabel = nil
         bottomDimsLabel = nil
         bottomSizeLabel = nil
@@ -1574,206 +1355,179 @@ class PreviewPanel: NSPanel {
         metaPillMeta = nil
     }
 
-    private func handleSplitterDrag(delta: CGFloat) {
-        let newWidth = userSidebarWidth + delta
-        let clamped = max(splitSidebarMinWidth, min(splitSidebarMaxWidth, newWidth))
-        guard clamped != userSidebarWidth else { return }
-        userSidebarWidth = clamped
-        updateSplitViewLayout()
-    }
 }
 
-final class SplitterView: NSView {
-    var onDrag: ((CGFloat) -> Void)?
-    private var lastX: CGFloat = 0
-    /// 1px divider between the list and the detail — Figma `line/hair`.
-    private let rule = NSView()
+/// All file tabs share the space between the close button and the document actions.
+private final class FileTabsBar: NSView {
+    static let height: CGFloat = 46
+    private static let leadingInset: CGFloat = 37
+    private static let foot: CGFloat = 9
+    static let strip = PanelStyle.themed(PanelStyle.hex(0x2D2B29), PanelStyle.hex(0xEEECE7))
+    static let rule = PanelStyle.themed(PanelStyle.hex(0x403D39), PanelStyle.hex(0xDDD9D1))
+    var onSelect: ((Int) -> Void)?
+    private let stripView = FileTabStrip()
+    private var buttons: [FileTabButton] = []
+    private var selectedIndex: Int?
+    private weak var actions: NSView?
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-        rule.wantsLayer = true
-        rule.layer?.backgroundColor = PanelStyle.resolvedCG(Peek.lineHair)
-        rule.frame = NSRect(x: floor((frameRect.width - 1) / 2), y: 0, width: 1, height: frameRect.height)
-        rule.autoresizingMask = [.height]
-        addSubview(rule)
-        addCursorRect(bounds, cursor: .resizeLeftRight)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        NSCursor.resizeLeftRight.set()
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        NSCursor.arrow.set()
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        lastX = event.locationInWindow.x
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        let currentX = event.locationInWindow.x
-        let delta = currentX - lastX
-        lastX = currentX
-        onDrag?(delta)
-    }
-
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: .resizeLeftRight)
-    }
-}
-
-/// One row of the split-view list, styled after the `17 · Peek / States`
-/// "Several matches" rows: the selected row sits on ink/3, names are Inter
-/// and metadata is mono.
-final class SplitSidebarItem: NSView {
-    var info: MediaInfo
-    var isSelected: Bool = false {
-        didSet { updateAppearance() }
-    }
-    var onSelect: (() -> Void)?
-
-    private let thumbnailLayer = CALayer()
-    private let nameLabel = NSTextField()
-    private let metaLabel = NSTextField()
-    private var hovering = false {
-        didSet { updateAppearance() }
-    }
-    private var hoverArea: NSTrackingArea?
-
-    init(info: MediaInfo, frame: NSRect) {
-        self.info = info
+    override init(frame: NSRect) {
         super.init(frame: frame)
-        wantsLayer = true
-        layer?.cornerRadius = PanelStyle.Radius.control
-        layer?.masksToBounds = true
-
-        thumbnailLayer.contentsGravity = .resizeAspectFill
-        thumbnailLayer.masksToBounds = true
-        thumbnailLayer.cornerRadius = PanelStyle.Radius.thumb
-        thumbnailLayer.backgroundColor = PanelStyle.resolvedCG(PanelStyle.overlay)
-        layer?.addSublayer(thumbnailLayer)
-
-        if info.kind != .image && info.kind != .video {
-            let icon = FileTypeIcon.makeImage(for: info, size: CGSize(width: 48, height: 48))
-            thumbnailLayer.contents = icon
-            thumbnailLayer.contentsGravity = .resizeAspect
-            thumbnailLayer.backgroundColor = NSColor.clear.cgColor
-        }
-
-        nameLabel.stringValue = info.filename
-        nameLabel.font = PanelStyle.inspectFont(ofSize: 12)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
-        nameLabel.maximumNumberOfLines = 1
-        nameLabel.isEditable = false
-        nameLabel.isSelectable = false
-        nameLabel.isBordered = false
-        nameLabel.drawsBackground = false
-        nameLabel.backgroundColor = .clear
-        addSubview(nameLabel)
-
-        metaLabel.textColor = PanelStyle.textTertiary
-        metaLabel.font = PanelStyle.monoFont(ofSize: 10)
-        metaLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.maximumNumberOfLines = 1
-        metaLabel.isEditable = false
-        metaLabel.isSelectable = false
-        metaLabel.isBordered = false
-        metaLabel.drawsBackground = false
-        metaLabel.backgroundColor = .clear
-        addSubview(metaLabel)
-
-        updateMeta()
-        updateAppearance()
-        relayout()
+        addSubview(stripView)
+        stripView.setAccessibilityRole(.tabGroup)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
-    func updateInfo(_ newInfo: MediaInfo) {
-        self.info = newInfo
-        nameLabel.stringValue = newInfo.filename
-        updateMeta()
-    }
-
-    private func updateMeta() {
-        var parts: [String] = []
-        if let dim = info.dimensions, dim.width > 0, dim.height > 0 {
-            parts.append("\(Int(dim.width)) × \(Int(dim.height))")
+    func append(_ infos: [MediaInfo]) {
+        for info in infos {
+            let button = FileTabButton(info: info)
+            button.tag = buttons.count
+            button.target = self
+            button.action = #selector(choose(_:))
+            stripView.addSubview(button)
+            buttons.append(button)
         }
-        if let bytes = info.fileSize {
-            let f = ByteCountFormatter()
-            f.countStyle = .file
-            parts.append(f.string(fromByteCount: bytes))
-        }
-        metaLabel.stringValue = parts.joined(separator: " · ")
+        needsLayout = true
     }
 
-    func setThumbnail(_ image: NSImage) {
-        thumbnailLayer.contents = image
+    @objc private func choose(_ sender: NSButton) { onSelect?(sender.tag) }
+
+    func updateIcon(for info: MediaInfo, at index: Int) {
+        guard buttons.indices.contains(index), let icon = info.applicationIcon else { return }
+        buttons[index].fileIcon = icon
     }
 
-    private func updateAppearance() {
-        let fill: NSColor
-        if isSelected {
-            fill = Peek.raised
-        } else if hovering {
-            fill = PanelStyle.rowHover
-        } else {
-            fill = .clear
-        }
-        layer?.backgroundColor = PanelStyle.resolvedCG(fill)
-        nameLabel.textColor = isSelected ? PanelStyle.textPrimary : PanelStyle.textSecondary
-        setAccessibilitySelected(isSelected)
+    func select(_ index: Int) {
+        guard buttons.indices.contains(index) else { return }
+        if let previous = selectedIndex { buttons[previous].setSelected(false) }
+        selectedIndex = index
+        buttons[index].setSelected(true)
+        needsLayout = true
     }
 
-    private func relayout() {
-        // Rows keep their thumbnail; spacing follows the Figma row (10pt inset, 10pt gap).
-        let thumbSize: CGFloat = 40
-        let pad: CGFloat = 10
-        let textX = pad + thumbSize + pad
-        let textW = max(0, bounds.width - textX - pad)
+    func showActions(_ view: NSView) {
+        actions?.removeFromSuperview()
+        addSubview(view)
+        actions = view
+        needsLayout = true
+    }
 
-        thumbnailLayer.frame = NSRect(x: pad, y: floor((bounds.height - thumbSize) / 2),
-                                      width: thumbSize, height: thumbSize)
-        // Name (15) over mono meta (13), 2pt apart, centred as a block.
-        let blockTop = floor((bounds.height - 30) / 2)
-        nameLabel.frame = NSRect(x: textX, y: bounds.height - blockTop - 15, width: textW, height: 15)
-        metaLabel.frame = NSRect(x: textX, y: blockTop, width: textW, height: 13)
+    func preferredWindowWidth(current: CGFloat, screenWidth: CGFloat) -> CGFloat {
+        let chrome = Self.leadingInset + 2 * Self.foot + (actions?.frame.width ?? 0)
+        let comfortable = chrome + CGFloat(buttons.count) * 104
+        let growthLimit = min(1360, floor(screenWidth * 0.9))
+        return max(current, min(comfortable, growthLimit))
     }
 
     override func layout() {
         super.layout()
-        relayout()
+        let right = bounds.width - (actions?.frame.width ?? 0)
+        actions?.frame.origin = NSPoint(x: right, y: 1)
+        let available = max(0, right - Self.leadingInset)
+        stripView.frame = NSRect(x: Self.leadingInset, y: 0, width: available, height: bounds.height)
+        let width = min(234, max(0, available - 2 * Self.foot) / CGFloat(max(1, buttons.count)))
+        for (index, button) in buttons.enumerated() {
+            button.frame = NSRect(x: Self.foot + CGFloat(index) * width, y: 0, width: width, height: 39)
+        }
+        if let index = selectedIndex {
+            stripView.selection = buttons[index].frame
+        }
     }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(rect: .zero,
-                                  options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        hoverArea = area
+    override func draw(_ dirtyRect: NSRect) {
+        Self.strip.setFill()
+        bounds.fill()
+        Self.rule.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+    }
+}
+
+private final class FileTabStrip: NSView {
+    var selection: NSRect = .zero {
+        didSet { if selection != oldValue { needsDisplay = true } }
     }
 
-    override func mouseEntered(with event: NSEvent) { hovering = true }
-    override func mouseExited(with event: NSEvent) { hovering = false }
+    override func draw(_ dirtyRect: NSRect) {
+        guard !selection.isEmpty else { return }
+        let l = selection.minX, r = selection.maxX, h = selection.height
+        let radius = min(12, selection.width / 2)
+        let outline = NSBezierPath()
+        outline.move(to: NSPoint(x: l - 9, y: 0))
+        outline.curve(to: NSPoint(x: l, y: 9), controlPoint1: NSPoint(x: l - 4.03, y: 0),
+                      controlPoint2: NSPoint(x: l, y: 4.03))
+        outline.appendArc(from: NSPoint(x: l, y: h), to: NSPoint(x: l + radius, y: h), radius: radius)
+        outline.appendArc(from: NSPoint(x: r, y: h), to: NSPoint(x: r, y: h - radius), radius: radius)
+        outline.line(to: NSPoint(x: r, y: 9))
+        outline.curve(to: NSPoint(x: r + 9, y: 0), controlPoint1: NSPoint(x: r, y: 4.03),
+                      controlPoint2: NSPoint(x: r + 4.03, y: 0))
+        outline.close()
+        ContentChrome.tabPaper.setFill()
+        outline.fill()
+    }
+}
 
-    override func mouseDown(with event: NSEvent) {
-        onSelect?()
+private final class FileTabButton: NSButton {
+    var fileIcon: NSImage { didSet { needsDisplay = true } }
+    private let filename: String
+    private var selected = false
+    override var isFlipped: Bool { false }
+    private static let ink = PanelStyle.themed(PanelStyle.hex(0xEEEAE4), PanelStyle.hex(0x25231F))
+    private static let quiet = PanelStyle.themed(PanelStyle.hex(0xB0AAA0), PanelStyle.hex(0x69645B))
+
+    init(info: MediaInfo) {
+        filename = info.filename.isEmpty ? (info.url.host ?? info.url.absoluteString) : info.filename
+        fileIcon = FileTypeIcon.tabImage(for: info)
+        super.init(frame: .zero)
+        title = filename
+        isBordered = false
+        toolTip = info.isLocal ? info.url.path : info.url.absoluteString
+        setAccessibilityRole(.radioButton)
+        setAccessibilityLabel(filename)
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
-        return true
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setSelected(_ selected: Bool) {
+        self.selected = selected
+        state = selected ? .on : .off
+        setAccessibilitySelected(selected)
+        needsDisplay = true
     }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let width = bounds.width
+        let room = max(0, min(1, (width - 52) / 86))
+        let inset = 3 + 9 * room
+        let iconWidth = 13 + 9 * room
+        let iconHeight = 12 + 7 * room
+        let stacked = width < 47
+        let slot: NSRect
+        let titleRect: NSRect
+        if stacked {
+            let side = min(14, width)
+            slot = NSRect(x: (width - side) / 2, y: 20, width: side, height: 14)
+            titleRect = NSRect(x: 0, y: 4, width: width, height: 13)
+        } else {
+            slot = NSRect(x: inset, y: (bounds.height - iconHeight) / 2, width: iconWidth, height: iconHeight)
+            let titleX = slot.maxX + 3 + 5 * room
+            titleRect = NSRect(x: titleX, y: 10, width: width - titleX - inset, height: 18)
+        }
+        if fileIcon.size.width > 0 && fileIcon.size.height > 0 {
+            let scale = min(slot.width / fileIcon.size.width, slot.height / fileIcon.size.height)
+            let size = NSSize(width: fileIcon.size.width * scale, height: fileIcon.size.height * scale)
+            fileIcon.draw(in: NSRect(x: slot.midX - size.width / 2, y: slot.midY - size.height / 2,
+                                     width: size.width, height: size.height))
+        }
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingMiddle
+        paragraph.alignment = stacked ? .center : .left
+        (filename as NSString).draw(in: titleRect,
+                                    withAttributes: [.font: PanelStyle.inspectFont(ofSize: 9 + 3 * room, weight: selected ? .semibold : .regular),
+                                                     .foregroundColor: selected ? Self.ink : Self.quiet,
+                                                     .paragraphStyle: paragraph])
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 final class FlippedDocView: NSView {

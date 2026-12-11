@@ -181,6 +181,29 @@ enum FileTypeIcon {
         return info.isOther ? NSImage(named: "FileGlance") : nil
     }
 
+    /// Compact, flat file badges for the 22 × 19 pt slot in the document tabs.
+    static func tabImage(for info: MediaInfo) -> NSImage {
+        if let image = info.applicationIcon ?? artwork(for: info) { return image }
+        let style = badgeStyle(for: info)
+        let fill: NSColor
+        switch style.symbol {
+        case "SH": fill = PanelStyle.hex(0x596E69)
+        case "LOG": fill = PanelStyle.hex(0x647083)
+        default: fill = style.backgroundColor
+        }
+        return NSImage(size: NSSize(width: 22, height: 19), flipped: false) { rect in
+            fill.setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 4, yRadius: 4).fill()
+            let text = style.symbol as NSString
+            let font = PanelStyle.inspectFont(ofSize: text.length > 3 ? 7 : 8, weight: .semibold)
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: style.symbolColor]
+            let size = text.size(withAttributes: attributes)
+            text.draw(at: NSPoint(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2),
+                      withAttributes: attributes)
+            return true
+        }
+    }
+
     /// Render the icon at `size`. Returned image draws a rounded-square badge
     /// (~78% of the canvas) centred on a transparent background, so the tile
     /// background shows through the corners.

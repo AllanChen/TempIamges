@@ -8395,6 +8395,137 @@ async function generateWidgetTextResultWindow(bytes) {
   figma.notify('Widget text result side window created');
 }
 
+// Reverse-radius feet let the selected tab flow into the document at the baseline.
+function roundActiveFileTab(tab) {
+  tab.topLeftRadius = tab.topRightRadius = 12;
+  tab.bottomLeftRadius = tab.bottomRightRadius = 0;
+  tab.clipsContent = false;
+  for (const [name, x, path] of [
+    ['Tab foot / left', -9, 'M0 9 C4.97 9 9 4.97 9 0 L9 9 Z'],
+    ['Tab foot / right', tab.width, 'M0 0 C0 4.97 4.03 9 9 9 L0 9 Z']
+  ]) {
+    let foot = tab.children.find(child => child.type === 'VECTOR' && child.name === name);
+    if (!foot) {
+      foot = figma.createVector();
+      foot.name = name;
+      tab.appendChild(foot);
+    }
+    foot.vectorPaths = [{ windingRule: 'NONZERO', data: path }];
+    foot.fills = tab.fills;
+    foot.strokes = [];
+    foot.x = x;
+    foot.y = tab.height - 9;
+  }
+}
+
+// Editable top-level prototype destinations on each appearance's Content Viewer page.
+async function openFileTabPreview() {
+  const files = ['glance-parity-typecheck.sh', 'glance-parity-debug-final.log'];
+  const references = await Promise.all(['30:4453', '21:957'].map(id => figma.getNodeByIdAsync(id)));
+  if (references.some(ref => !ref || ref.type !== 'FRAME' || !ref.parent || ref.parent.type !== 'PAGE')) {
+    throw new Error('请在 Glance · 静 Shizuka 原设计文件中运行。');
+  }
+  await loadFonts();
+  let mono = fontRegular;
+  for (const family of ['SF Mono', 'IBM Plex Mono', 'Roboto Mono']) {
+    const font = { family, style: 'Regular' };
+    try { await figma.loadFontAsync(font); mono = font; break; } catch (_) {}
+  }
+  const created = [];
+  const startFrames = [];
+  try {
+    for (const [theme, ref] of references.entries()) {
+      const page = ref.parent;
+      await figma.setCurrentPageAsync(page);
+      const light = theme === 0;
+      const paper = light ? '#FFFEFC' : '#201F1E';
+      const strip = light ? '#EEECE7' : '#2D2B29';
+      const ink = light ? '#25231F' : '#EEEAE4';
+      const quiet = light ? '#69645B' : '#B0AAA0';
+      const line = light ? '#DDD9D1' : '#403D39';
+      const accent = light ? '#90612F' : '#DBB184';
+      const names = files.map(file => 'Content Viewer · File tabs / ' + file);
+      const states = names.map(name => page.children.find(n => n.type === 'FRAME' && n.name === name));
+      for (const [active, state] of states.entries()) {
+        if (!state) continue;
+        const tab = state.children.find(child => child.type === 'FRAME' && child.name === 'Tab / ' + files[active]);
+        if (!tab) throw new Error('找不到原型中的选中标签。');
+        roundActiveFileTab(tab);
+      }
+      if (states.every(Boolean)) { startFrames.push(states[1]); continue; }
+      const y = Math.max(0, ...page.children.map(n => n.y + n.height)) + 120;
+      for (let active = 0; active < files.length; active++) {
+        if (states[active]) continue;
+        const width = 864, height = 580;
+        const root = frame(names[active], ref.x + active * (width + 64), y, width, height, paper, 12);
+        page.appendChild(root);
+        states[active] = root;
+        created.push(root);
+        root.strokes = [fill(line)];
+        rect('Tab strip', root, 0, 0, width, 46, strip);
+        rect('Toolbar rule', root, 0, 45, width, 1, line);
+        text('Close window', root, '×', 16, 10, 20, quiet);
+        files.forEach((file, index) => {
+          const selected = index === active;
+          const tab = frame('Tab / ' + file, 46 + index * 234, 7, 234, 39, selected ? paper : null, 9);
+          root.appendChild(tab);
+          tab.bottomLeftRadius = 0;
+          tab.bottomRightRadius = 0;
+          if (selected) roundActiveFileTab(tab);
+          const icon = frame('File type icon', 12, 10, 22, 19, index === 0 ? '#596E69' : '#647083', 4);
+          tab.appendChild(icon);
+          text('Type', icon, index === 0 ? 'SH' : 'LOG', 0, 4, 8, '#FFFFFF', 'semibold', 22, 'CENTER');
+          text('Filename', tab, file, 42, 11, 12, selected ? ink : quiet, selected ? 'semibold' : 'regular');
+        });
+        text('Save · disabled', root, '保存', 742, 16, 12, quiet).opacity = 0.55;
+        previewFlatIcon(root, 'Find', 'search', 790, 15, 17, quiet);
+        previewFlatIcon(root, 'Show in Finder', 'folder', 825, 15, 17, quiet);
+        const lines = active === 0 ? [
+          '#!/bin/bash', 'set -eu', '', 'cd clients/macos/Glance', '',
+          'list=DerivedData/Build/Intermediates.noindex/Glance.build', '',
+          'xcrun swiftc -typecheck -D DEBUG "$@" '+String.fromCharCode(92),
+          '  -swift-version 5 '+String.fromCharCode(92), '  -target arm64-apple-macos12.3'
+        ] : [
+          'AppDelegate.swift:578:46: warning:', "‘weak’ ownership of capture ‘self’ differs from implicitly-captured",
+          'strong reference in outer scope [#ImplicitStrongCapture]', '',
+          '551 | let resolver = fileNameResolver', '552 | let history = recentCopiedFiles',
+          '553 | DispatchQueue.global(qos: .userInitiated).async {', '',
+          '578 |     DispatchQueue.main.async { [weak self] in', '    |                                              ^', '',
+          'AuthManager.swift:324:48: warning:', '‘kSecUseAuthenticationUIFail’ was deprecated in macOS 11.0.'
+        ];
+        lines.forEach((value, row) => {
+          if (!value) return;
+          const label = text('Line ' + (row + 1), root, value, 24, 73 + row * 21, 13,
+                             value.includes('warning:') || value.startsWith('#!') ? accent : ink);
+          label.fontName = mono;
+        });
+        rect('Status separator', root, 0, height - 32, width, 1, line);
+        text('File path', root, '/private/tmp/' + files[active], 18, height - 23, 11, quiet);
+        text('File details', root, active ? 'LOG · 17 KB' : 'SH · 537 字节',
+             width - 155, height - 23, 11, quiet, 'regular', 136, 'RIGHT');
+      }
+      for (const [active, state] of states.entries()) {
+        const other = 1 - active;
+        const tab = state.children.find(child => child.name === 'Tab / ' + files[other]);
+        if (!tab) throw new Error('找不到文件标签，无法连接原型。');
+        const reactions = [{ trigger: { type: 'ON_CLICK' }, actions: [
+          { type: 'NODE', destinationId: states[other].id, navigation: 'NAVIGATE', transition: null }
+        ] }];
+        if (typeof tab.setReactionsAsync === 'function') await tab.setReactionsAsync(reactions);
+        else tab.reactions = reactions;
+      }
+      startFrames.push(states[1]);
+    }
+  } catch (error) {
+    for (const screen of created) screen.remove();
+    throw error;
+  }
+  await figma.setCurrentPageAsync(references[0].parent);
+  figma.currentPage.selection = [startFrames[0]];
+  figma.viewport.scrollAndZoomIntoView([startFrames[0]]);
+  figma.ui.postMessage({ message: '已打开顶部文件标签。点击 Present，再点击文件标签切换脚本和日志。' });
+}
+
 async function openPeekOverflow(photos) {
   const page = await figma.getNodeByIdAsync('71:1148');
   if (!page || page.type !== 'PAGE') throw new Error('请在 Glance · 静 Shizuka 原设计文件中运行。');
@@ -9021,6 +9152,11 @@ figma.ui.onmessage = async message => {
   }
   if (figma.editorType === 'dev') {
     figma.ui.postMessage({ message: 'Plugin imported. Switch to Design Mode before generating editable screens.' });
+    return;
+  }
+  if (message.type === 'open-file-tab-preview') {
+    try { await openFileTabPreview(); }
+    catch (error) { figma.ui.postMessage({ message: String(error) }); }
     return;
   }
   if (message.type === 'open-peek-overflow') {

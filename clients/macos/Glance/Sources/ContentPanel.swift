@@ -216,7 +216,30 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     private let zoomStep: CGFloat = 1.1
 
 
-    init(embedded: Bool = false) {
+    enum Chrome {
+        case window, embedded, tabs(showsAddress: Bool)
+    }
+
+    private let chrome: Chrome
+    let tabActions: NSView?
+    var onTabActionsResized: (() -> Void)?
+
+    private var titleHeight: CGFloat {
+        if case .tabs(showsAddress: false) = chrome { return 0 }
+        return ContentChrome.titlebarHeight
+    }
+
+    private var documentBackground: NSColor {
+        tabActions == nil ? ContentChrome.window : ContentChrome.tabPaper
+    }
+
+    init(chrome: Chrome = .window) {
+        self.chrome = chrome
+        if case .tabs = chrome {
+            tabActions = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 44))
+        } else {
+            tabActions = nil
+        }
         let config = WKWebViewConfiguration()
         PanelStyle.styleWebScrollbars(in: config)
         let findScript = WKUserScript(
@@ -244,7 +267,15 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         imageView = iv
 
         super.init(frame: NSRect(x: 0, y: 0, width: 652, height: 962))
-        titlebar.showsWindowControls = !embedded
+        switch chrome {
+        case .window: break
+        case .embedded, .tabs: titlebar.showsWindowControls = false
+        }
+        if tabActions != nil {
+            tv.backgroundColor = documentBackground
+            tv.textContainerInset = NSSize(width: 19, height: 25)
+            actionGroup.drawsWell = false
+        }
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
@@ -318,12 +349,19 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         }
     }
 
+    private var findBarOrigin: NSPoint {
+        let origin = ContentChrome.findBarOrigin(in: bounds)
+        return NSPoint(x: origin.x, y: origin.y + ContentChrome.titlebarHeight - titleHeight)
+    }
+
     private func buildLayout() {
         let root = self
         // Solid ink/1 base, shared by the titlebar, body and status bar.
-        ContentChrome.paint(root, ContentChrome.window)
+        ContentChrome.paint(root, documentBackground)
         let bounds = root.bounds
-        let titleH = ContentChrome.titlebarHeight
+        let titleH = titleHeight
+        titlebar.isHidden = titleH == 0
+        let actionHost = tabActions ?? titlebar
         let statusH = ContentChrome.statusHeight
 
         titlebar.frame = NSRect(x: 0, y: bounds.height - titleH, width: bounds.width, height: titleH)
@@ -342,12 +380,12 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         findButton = ContentChrome.makeIconButton(symbol: "magnifyingglass",
                                                   tooltip: "Find in page".localized,
                                                   target: self, action: #selector(findTapped))
-        titlebar.addSubview(findButton)
+        actionHost.addSubview(findButton)
 
         locateButton = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
                                       target: self, action: #selector(locateTapped))
         locateButton.isHidden = true
-        titlebar.addSubview(locateButton)
+        actionHost.addSubview(locateButton)
 
         gitDiffButton.target = self
         gitDiffButton.action = #selector(gitDiffTapped)
@@ -362,7 +400,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         saveButton.action = #selector(saveTapped)
         saveButton.isEnabled = false   // always visible, lit only when dirty
         actionGroup.addSubview(saveButton)
-        titlebar.addSubview(actionGroup)
+        actionHost.addSubview(actionGroup)
 
         // Dirty-tracking for the editable text view.
         textView.delegate = self
@@ -388,7 +426,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         root.addSubview(textScroll)
 
         let overlay = NSView(frame: contentFrame)
-        ContentChrome.paint(overlay, ContentChrome.window)
+        ContentChrome.paint(overlay, documentBackground)
         overlay.autoresizingMask = [.width, .height]
         overlay.isHidden = true
 
@@ -417,7 +455,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         self.loadFailedView = loadFailedView
 
         // ─── Web find card (floats over the top-right of the document) ───
-        webFindBar.frame = NSRect(origin: ContentChrome.findBarOrigin(in: bounds),
+        webFindBar.frame = NSRect(origin: findBarOrigin,
                                   size: ContentChrome.findBarSize)
         webFindBar.autoresizingMask = [.minXMargin, .minYMargin]
         webFindBar.isHidden = true
@@ -436,8 +474,9 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     /// right-to-left, hidden ones collapsing, then centre the title / address
     /// bar in the remaining space.
     private func layoutToolbarButtons() {
+        let host = tabActions ?? titlebar
         let groupMinX = ContentChrome.layoutTrailingControls(
-            in: titlebar,
+            in: host,
             icons: [locateButton, findButton],
             group: actionGroup,
             segments: [
@@ -445,6 +484,18 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
                 (gitDiffButton, ContentSegmentButton.width(for: ["Diff".localized, "..."])),
             ]
         )
+        if let tabActions {
+            // The same controls travel with their document, including unsaved drafts.
+            if groupMinX != 0 {
+                tabActions.setFrameSize(NSSize(width: host.frame.width - groupMinX, height: host.frame.height))
+                for control in [locateButton, findButton, actionGroup] as [NSView] {
+                    control.frame.origin.x -= groupMinX
+                }
+                onTabActionsResized?()
+            }
+            if !addressBar.isHidden { addressBar.frame = titlebar.bounds.insetBy(dx: 16, dy: 8) }
+            return
+        }
         titlebar.centerTitle(addressBar.isHidden ? titlebar.titleLabel : addressBar,
                              rightLimit: groupMinX - 12)
     }
@@ -855,7 +906,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
 
     private func showWebFindBar() {
         webFindBar.isHidden = false
-        webFindBar.frame.origin = ContentChrome.findBarOrigin(in: bounds)
+        webFindBar.frame.origin = findBarOrigin
         window?.makeFirstResponder(webFindField)
         webFindField.selectText(nil)
         if !webFindField.stringValue.isEmpty {
@@ -939,8 +990,8 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     @objc private func updateAppearance() {
         // Theme tokens are fixed for the session (a theme change relaunches), so
         // a preferences change only re-asserts the layer colour snapshots.
-        ContentChrome.paint(self, ContentChrome.window)
-        if let loadingOverlay { ContentChrome.paint(loadingOverlay, ContentChrome.window) }
+        ContentChrome.paint(self, documentBackground)
+        if let loadingOverlay { ContentChrome.paint(loadingOverlay, documentBackground) }
         titlebar.applyTheme()
         actionGroup.applyTheme()
         statusBar.applyTheme()

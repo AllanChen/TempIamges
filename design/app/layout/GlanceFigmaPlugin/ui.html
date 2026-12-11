@@ -26,6 +26,7 @@
   <h1>Glance UI Builder <span style="color:#e8a87c">v2.1</span></h1>
   <p>Create editable Glance screens. The revised Widget study has four input pages and three output pages. Includes the Result Badge Study.</p>
   <div id="mode">Checking Figma mode…</div>
+  <button id="open-file-tab-preview" class="generate-screens featured">多文件预览 · 顶部标签</button>
   <button id="open-peek-overflow" class="generate-screens featured">查看六张图片 · Peek Mini</button>
   <button id="open-shizuka-guide" class="generate-screens featured">生成 / 打开 Shizuka 设计规范</button>
   <button id="generate-installer-progress" class="generate-screens featured">Generate Windows Install Progress</button>
@@ -336,6 +337,9 @@
     };
     document.getElementById('open-peek-overflow').onclick = () => {
       parent.postMessage({ pluginMessage: { type: 'open-peek-overflow', photos: ['handbag', 'paris-balcony', 'paris-selfie'].map(samplePhoto) } }, '*');
+    };
+    document.getElementById('open-file-tab-preview').onclick = () => {
+      parent.postMessage({ pluginMessage: { type: 'open-file-tab-preview' } }, '*');
     };
     document.getElementById('open-shizuka-guide').onclick = () => {
       parent.postMessage({ pluginMessage: { type: 'open-shizuka-guide' } }, '*');

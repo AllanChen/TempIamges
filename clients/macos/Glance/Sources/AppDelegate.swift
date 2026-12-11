@@ -235,6 +235,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         previewPanel?.onInspectVideos = { [weak self] infos, focusedIndex in
             self?.openVideoCompare(infos: infos, focusedIndex: focusedIndex)
         }
+        previewPanel?.onSelectFile = { [weak self] url in self?.fileNameResolver?.recordOpenedFile(url) }
         previewPanel?.onDismiss = { [weak self] in self?.invalidateActiveRequest() }
         let mini = PeekMiniPanel(imageLoader: imageLoader!)
         mini.onInspect = { [weak self] infos, focusedIndex in
@@ -690,21 +691,69 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
             self.previewPanel?.showLoading(infos: [loadingInfo], at: anchor)
         }
 
-        // 延迟一帧开始搜索，确保 loading UI 有机会先渲染出来。
-        // FileNameResolver.resolve 内部的 quickFilesystemMatches 是同步执行的，
-        // 如果在 showLoading 的动画尚未开始前就阻塞主线程，panel 会一直保持
-        // alpha = 0，用户就只能等到搜索结束后才看到面板弹出。
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             guard requestID == self.activeRequestID else { return }
 
             let group = DispatchGroup()
-            var resultsByToken: [String: [FileNameResolver.Match]] = [:]
-            guard let resolver = self.fileNameResolver else { return }
+            guard let resolver = self.fileNameResolver, let detector = self.pathDetector else { return }
+            var combined = resolved
+            var seen = Set(resolved.compactMap(\.url))
+            var remaining: [String: [FileNameResolver.Match]] = [:]
+            var displayed = 0
+            // Keep the native media-only Inspect / mini-card routes. For document or
+            // mixed searches keep the same split view and editor while more rows arrive.
+            let mediaOnly = resolved.allSatisfy { path in
+                guard let info = MediaInfo.from(path) else { return false }
+                return info.kind == .image || info.kind == .video
+            } && uniqueTokens.allSatisfy { token in
+                let path = detector.fileKind(for: URL(fileURLWithPath: token))
+                if case .localImage = path { return true }
+                return path.isVideo
+            }
+            let streams = uniqueTokens.count + resolved.count > 1
+            let share = max(1, (24 - resolved.count) / max(1, uniqueTokens.count))
+            func take(_ matches: ArraySlice<FileNameResolver.Match>) {
+                for match in matches where combined.count < 24 && seen.insert(match.url).inserted {
+                    combined.append(detector.fileKind(for: match.url))
+                }
+            }
+            func showNewRows() {
+                guard streams, displayed < combined.count, requestID == self.activeRequestID else { return }
+                let start = displayed
+                let paths = Array(combined.dropFirst(start))
+                let infos = paths.compactMap { path -> MediaInfo? in
+                    guard var info = MediaInfo.from(path) else { return nil }
+                    info.sourceAppName = self.activeSourceAppName
+                    info.disambiguationHint = Self.disambiguationHint(for: info.url)
+                    return info
+                }
+                displayed = combined.count
+                if mediaOnly, let miniAnchor = self.activeAnchor {
+                    if start == 0 { self.peekMini?.show(paths: paths, infos: infos, anchor: miniAnchor, accumulating: true) }
+                    else { self.peekMini?.appendSearchResults(paths: paths, infos: infos) }
+                    return
+                }
+                if start == 0 {
+                    self.dismissPeekMiniKeepingRequest()
+                    self.previewPanel?.showLoading(infos: infos, at: anchor, accumulating: true)
+                } else {
+                    self.previewPanel?.appendSearchResults(infos)
+                }
+                self.imageLoader?.loadMedia(from: paths, onProgress: { index, media in
+                    guard requestID == self.activeRequestID else { return }
+                    self.previewPanel?.updateTile(at: start + index, with: media)
+                    if media != nil, self.successfulRequestID != requestID {
+                        self.successfulRequestID = requestID
+                        PeekDiagnostics.recordSuccess(latency: Date().timeIntervalSince(self.activeRequestStartedAt))
+                    }
+                }, onComplete: {})
+            }
+            showNewRows()
             for token in uniqueTokens {
                 group.enter()
                 resolver.resolveSelection(token: token, contextDirectories: contextDirectories,
-                                          isCurrent: { requestID == self.activeRequestID }) { matchedTerm, matches in
+                                          isCurrent: { requestID == self.activeRequestID }) { _, matches in
                     // Closest to any of the selection's folders first; ties keep the resolver's order.
                     func distance(_ url: URL) -> Int {
                         contextDirectories.map { Self.treeDistance(from: $0, to: url) }.min() ?? 0
@@ -713,42 +762,17 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                         let a = distance($0.element.url), b = distance($1.element.url)
                         return a != b ? a < b : $0.offset < $1.offset
                     }.map(\.element)
-                    let exact = sorted.filter { $0.url.lastPathComponent.caseInsensitiveCompare(matchedTerm) == .orderedSame }
-                    resultsByToken[token] = exact.isEmpty ? Array(sorted.prefix(1)) : exact
+                    take(sorted.prefix(share))
+                    remaining[token] = Array(sorted.dropFirst(share))
+                    showNewRows()
                     group.leave()
                 }
             }
             group.notify(queue: .main) { [weak self] in
                 guard let self = self else { return }
                 guard requestID == self.activeRequestID else { return }
-                // Interleave candidates so one ambiguous name cannot crowd out
-                // the other selected names.
-                let maxFromSpotlight = max(0, 24 - resolved.count)
-                var spotlight: [FileNameResolver.Match] = []
-                var seenURLs = Set(resolved.compactMap(\.url))
-                var cursors = Array(repeating: 0, count: uniqueTokens.count)
-                outer: while spotlight.count < maxFromSpotlight {
-                    var advanced = false
-                    for (i, token) in uniqueTokens.enumerated() {
-                        let list = resultsByToken[token] ?? []
-                        if cursors[i] < list.count {
-                            let match = list[cursors[i]]
-                            cursors[i] += 1
-                            advanced = true
-                            guard seenURLs.insert(match.url).inserted else { continue }
-                            spotlight.append(match)
-                            if spotlight.count >= maxFromSpotlight { break outer }
-                        }
-                    }
-                    if !advanced { break }
-                }
-
-                // Spotlight matches → DetectedPath, then append to the already-resolved list.
-                let spotlightPaths: [DetectedPath] = spotlight.map { match in
-                    self.pathDetector?.localKind(for: match.url.path) ?? .localImage(match.url)
-                }
-                let combined = resolved + spotlightPaths
-
+                for token in uniqueTokens { take(remaining[token, default: []][...]) }
+                showNewRows()
                 guard !combined.isEmpty else {
                     let label = uniqueTokens.first ?? ""
                     self.isLoadingImage = false
@@ -768,6 +792,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                 }
 
                 HistoryManager.shared.record(selectedText: selectedText, detectedPaths: combined)
+                if displayed > 0 {
+                    if mediaOnly { self.peekMini?.finishSearchResults() }
+                    self.isLoadingImage = false
+                    return
+                }
                 if combined.count == 1, self.shouldDirectOpen(combined[0]) {
                     // Same single-hit shortcut as the fast path — close PreviewPanel
                     // so the user only sees ContentPanel.
@@ -776,17 +805,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                     self.directOpen(combined[0])
                     return
                 }
-                let hinted: [String: String] = Dictionary(
-                    spotlight.map { ($0.url.absoluteString, Self.disambiguationHint(for: $0.url)) },
-                    uniquingKeysWith: { first, _ in first })
-                self.loadAndShowMedia(paths: combined, at: anchor, requestID: requestID, hints: hinted)
-                // Apply per-tile hints for Spotlight matches — they sit AFTER the
-                // pre-resolved ones in the combined list.
-                for (offset, match) in spotlight.enumerated() {
-                    let tileIndex = resolved.count + offset
-                    let hint = Self.disambiguationHint(for: match.url)
-                    self.previewPanel?.applyHint(at: tileIndex, hint: hint)
-                }
+                let hints = Dictionary(combined.compactMap(\.url).map { ($0.absoluteString, Self.disambiguationHint(for: $0)) },
+                                       uniquingKeysWith: { first, _ in first })
+                self.loadAndShowMedia(paths: combined, at: anchor, requestID: requestID, hints: hints)
             }
         }
     }
@@ -970,12 +991,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func directOpen(_ path: DetectedPath) {
         guard let info = MediaInfo.from(path) else { return }
 
-        if info.isLocal && isUnderProtectedDirectory(info.url)
-            && !PermissionManager.shared.isFullDiskAccessGranted {
-            promptForFullDiskAccessIfNeeded(for: info.url)
-            return
+        guard info.isLocal else { openSingleResult(info); return }
+        let requestID = activeRequestID
+        DispatchQueue.global(qos: .userInitiated).async {
+            let readable = FileManager.default.isReadableFile(atPath: info.url.path)
+            DispatchQueue.main.async {
+                guard requestID == self.activeRequestID else { return }
+                if !readable, self.isUnderProtectedDirectory(info.url) {
+                    self.promptForFullDiskAccessIfNeeded(for: info.url)
+                } else {
+                    self.openSingleResult(info)
+                }
+            }
         }
+    }
 
+    private func openSingleResult(_ info: MediaInfo) {
         Logger.info("AppDelegate: single-hit shortcut → opening \(Logger.redact(info.url.absoluteString))")
         switch info.kind {
         case .image, .markdown, .text, .pdf, .webPage:
@@ -992,6 +1023,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     }
 
     private func openInContentPanel(info: MediaInfo) {
+        fileNameResolver?.recordOpenedFile(info.url)
         let panel = ContentPanel.shared
         panel.load(info: info)
         panel.orderFrontRegardless()
@@ -1001,6 +1033,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func openImageInspect(infos: [MediaInfo], loaded: [LoadedMedia?], focusedIndex: Int,
                                   preferredMode: ImageInspectSession.Mode? = nil, autoplayVideos: Bool = true) {
         guard !infos.isEmpty else { return }
+        if infos.indices.contains(focusedIndex) { fileNameResolver?.recordOpenedFile(infos[focusedIndex].url) }
         PeekDiagnostics.recordInspectTransition()
         let restoreApp = NSWorkspace.shared.frontmostApplication
         let window = imageInspectWindow ?? ImageInspectWindow(imageLoader: imageLoader ?? ImageLoader())
@@ -1074,6 +1107,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
             self?.openImageInspect(infos: [info], loaded: [nil], focusedIndex: 0,
                                    preferredMode: .focus)
         }
+        if infos.indices.contains(focusedIndex) { fileNameResolver?.recordOpenedFile(infos[focusedIndex].url) }
         videoCompareWindow = window
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
@@ -1155,6 +1189,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         case .webPage:  window.loadWebPage(info.url)
         default:        return
         }
+        fileNameResolver?.recordOpenedFile(info.url)
         viewerWindows.append(window)
         NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification,
