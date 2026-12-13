@@ -1,13 +1,12 @@
 import AppKit
 import AVFoundation
-import AVKit
 import Network
 import WebKit
 
 final class VideoInspectViewport: NSView {
     let index: Int
     let player: AVPlayer?
-    private let playerView: AVPlayerView?
+    private let playerView: PassthroughVideoPlayerView?
     private let webMView: WebMVideoView?
     private let webMPoster = PassthroughVideoPosterView()
     private var posterRequestToken = UUID()
@@ -22,7 +21,6 @@ final class VideoInspectViewport: NSView {
     private let widgetProcessingPeeker = PeekerView()
     private var widgetIndicatorCenterY: CGFloat?
     private var statusObservation: NSKeyValueObservation?
-    private var frameObservation: NSKeyValueObservation?
     var onActivate: (() -> Void)?
     var onReady: (() -> Void)?
     var onWebMMetadata: ((Double, CGSize) -> Void)?
@@ -42,7 +40,7 @@ final class VideoInspectViewport: NSView {
     weak var dropTarget: MediaDropCanvasView? {
         didSet {
             webMView?.dropTarget = dropTarget
-            (playerView as? PassthroughVideoPlayerView)?.dropTarget = dropTarget
+            playerView?.dropTarget = dropTarget
         }
     }
     init(index: Int, url: URL) {
@@ -56,18 +54,7 @@ final class VideoInspectViewport: NSView {
             nativePlayer.isMuted = false
             nativePlayer.automaticallyWaitsToMinimizeStalling = false
             player = nativePlayer
-            let nativeView = PassthroughVideoPlayerView(frame: .zero)
-            // This surface delegates all interaction to Video Inspect. AVKit's
-            // default paused-frame analysis still creates a VisionKit overlay
-            // even with controlsStyle == .none and hit testing disabled. Its
-            // VKCActionInfoView constraints conflicted during live resize in
-            // the 2026-09-27 crash log. Disable it before attaching the player.
-            if #available(macOS 13.0, *) {
-                nativeView.allowsVideoFrameAnalysis = false
-            }
-            nativeView.controlsStyle = .none
-            nativeView.videoGravity = .resizeAspect
-            nativeView.player = nativePlayer
+            let nativeView = PassthroughVideoPlayerView(frame: .zero, player: nativePlayer)
             nativeView.registerForDraggedTypes(MediaDropCanvasView.imageDraggedTypes)
             playerView = nativeView
             webMView = nil
@@ -80,13 +67,8 @@ final class VideoInspectViewport: NSView {
         layer?.masksToBounds = true
         layer?.backgroundColor = PanelStyle.inspectCanvas.cgColor
         if let playerView {
-            playerView.wantsLayer = true
-            playerView.layer?.cornerRadius = 0
-            playerView.layer?.masksToBounds = true
+            playerView.videoLayer.masksToBounds = true
             addSubview(playerView)
-            frameObservation = playerView.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
-                DispatchQueue.main.async { [weak self] in self?.recordVisibleVideoFrame() }
-            }
         }
         if let webMView {
             webMView.layer?.cornerRadius = 0
@@ -108,7 +90,7 @@ final class VideoInspectViewport: NSView {
                 self.webMPoster.image = nil
                 self.loadingView.setLoading(false)
                 self.onWebMFrameReady?()
-                self.recordVisibleVideoFrame()
+                self.recordVisibleWebMFrame()
             }
             webMView.onFailure = { [weak self] in
                 guard let self else { return }
@@ -159,7 +141,7 @@ final class VideoInspectViewport: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override func layout() {
         super.layout()
-        recordVisibleVideoFrame()
+        recordVisibleWebMFrame()
         playerView?.frame = bounds
         webMView?.frame = bounds
         webMPoster.frame = bounds
@@ -180,10 +162,10 @@ final class VideoInspectViewport: NSView {
                                                   width: 34, height: 34)
         widgetProcessingPeeker.frame = NSRect(x: 5, y: 5, width: 24, height: 24)
     }
-    private func recordVisibleVideoFrame() {
+    private func recordVisibleWebMFrame() {
         guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
               bounds.width > 0, bounds.height > 0,
-              playerView?.isReadyForDisplay == true || hasWebMFrame else { return }
+              hasWebMFrame else { return }
         BillingManager.shared.recordSuccessfulPreview("video")
     }
     func setWidgetIndicatorCenterY(_ centerY: CGFloat?) {
@@ -329,7 +311,7 @@ final class VideoInspectViewport: NSView {
     private var zoomScale: CGFloat = 1
     func fitToView() {
         zoomScale = 1
-        playerView?.videoGravity = .resizeAspect
+        playerView?.videoLayer.videoGravity = .resizeAspect
         applyZoom()
     }
     private func applyZoom() {
@@ -346,8 +328,49 @@ final class VideoInspectViewport: NSView {
 final class PassthroughVideoPosterView: NSImageView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
-final class PassthroughVideoPlayerView: AVPlayerView {
+final class PassthroughVideoPlayerView: NSView {
+    let videoLayer: AVPlayerLayer
     weak var dropTarget: MediaDropCanvasView?
+    private var frameObservation: NSKeyValueObservation?
+
+    init(frame: NSRect, player: AVPlayer) {
+        videoLayer = AVPlayerLayer(player: player)
+        super.init(frame: frame)
+        layer = videoLayer
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        // Remove KVO while the exact layer we observed is still alive.
+        frameObservation?.invalidate()
+        frameObservation = nil
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        frameObservation = videoLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in self?.recordVisibleFrame() }
+        }
+    }
+
+    deinit { frameObservation?.invalidate() }
+
+    override func layout() {
+        super.layout()
+        recordVisibleFrame()
+    }
+
+    private func recordVisibleFrame() {
+        guard frameObservation != nil, videoLayer.isReadyForDisplay,
+              window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
+              bounds.width > 0, bounds.height > 0 else { return }
+        BillingManager.shared.recordSuccessfulPreview("video")
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         dropTarget?.acceptsDragging(sender) == true ? .copy : []

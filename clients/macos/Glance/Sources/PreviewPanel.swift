@@ -1,5 +1,4 @@
 import AppKit
-import AVKit
 import AVFoundation
 
 class PreviewPanel: NSPanel {
@@ -1917,7 +1916,7 @@ final class MediaTileView: NSView {
     }
     private var hoverArea: NSTrackingArea?
 
-    private var playerView: AVPlayerView?
+    private var playerView: PassthroughVideoPlayerView?
     private var webMPlayerView: WebMVideoView?
     private var player: AVPlayer?
     private var endObserver: NSObjectProtocol?
@@ -2367,6 +2366,7 @@ final class MediaTileView: NSView {
     }
 
     func setLoaded(_ media: LoadedMedia) {
+        detachPlayer()
         loadingView.setLoading(false)
         messageView.isHidden = true
         filenameLabel?.isHidden = false
@@ -2397,6 +2397,7 @@ final class MediaTileView: NSView {
     }
 
     func setFailed(message: String? = nil) {
+        detachPlayer()
         loadingView.setLoading(false)
         placeholderIconView?.isHidden = true
         animationPlayer.setImage(nil)
@@ -2449,6 +2450,12 @@ final class MediaTileView: NSView {
         animationPlayer.stop()
         loadingView.setLoading(false)
         setDownloadSpinner(false)
+        detachPlayer()
+    }
+
+    private func detachPlayer() {
+        playerView?.removeFromSuperview()
+        webMPlayerView?.onReady = nil
         player?.pause()
         webMPlayerView?.pauseVideo()
         webMPlayerView?.stopLoading()
@@ -2456,8 +2463,10 @@ final class MediaTileView: NSView {
             NotificationCenter.default.removeObserver(obs)
             endObserver = nil
         }
+        playerView?.videoLayer.player = nil
+        playerView = nil
         player = nil
-        playerView?.player = nil
+        webMPlayerView?.removeFromSuperview()
         webMPlayerView = nil
     }
 
@@ -2529,12 +2538,10 @@ final class MediaTileView: NSView {
             webMPlayerView = webView
             return
         }
-        let pv = PassthroughPlayerView(frame: mediaContainer.bounds)
-        pv.controlsStyle = .none
-        pv.videoGravity = (style == .singleCard) ? .resizeAspect : .resizeAspectFill
         let p = AVPlayer(url: url)
         p.isMuted = true
-        pv.player = p
+        let pv = PassthroughVideoPlayerView(frame: mediaContainer.bounds, player: p)
+        pv.videoLayer.videoGravity = (style == .singleCard) ? .resizeAspect : .resizeAspectFill
         mediaContainer.addSubview(pv)
         playerView = pv
         player = p
@@ -2543,8 +2550,10 @@ final class MediaTileView: NSView {
             forName: .AVPlayerItemDidPlayToEndTime,
             object: p.currentItem,
             queue: .main
-        ) { [weak p] _ in
-            p?.seek(to: .zero); p?.play()
+        ) { [weak self, weak p] _ in
+            guard let p, self?.player === p else { return }
+            p.seek(to: .zero)
+            p.play()
         }
         p.play()
     }
@@ -2607,26 +2616,5 @@ final class MediaTileView: NSView {
         }
         dimsLabel?.toolTip = dimsLabel?.stringValue
         sizeLabel?.stringValue = ""
-    }
-}
-
-final class PassthroughPlayerView: AVPlayerView {
-    private var frameObservation: NSKeyValueObservation?
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        frameObservation = observe(\.isReadyForDisplay, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { [weak self] in self?.recordVisibleFrame() }
-        }
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
-    override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); recordVisibleFrame() }
-    override func layout() { super.layout(); recordVisibleFrame() }
-    private func recordVisibleFrame() {
-        guard isReadyForDisplay, window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
-              bounds.width > 0, bounds.height > 0 else { return }
-        BillingManager.shared.recordSuccessfulPreview("video")
-    }
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        return nil
     }
 }
