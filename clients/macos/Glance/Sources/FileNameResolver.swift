@@ -40,14 +40,28 @@ final class FileNameResolver {
                                   excluded: Self.skippedDirectoryNames)
     }
 
-    /// Try the full filename first. Keep spaces within the remainder intact
-    /// ("Read Team  Notes.md"), then try the last word for longer prose.
+    /// Keep the literal filename first. Two or more spaces or a tab can also
+    /// separate a folder column from a filename, each containing single spaces.
     static func searchTerms(for token: String) -> [String] {
         guard !token.contains("/"), !(token as NSString).pathExtension.isEmpty else { return [token] }
         let words = token.split(whereSeparator: \.isWhitespace)
         guard words.count > 1, let last = words.last else { return [token] }
+        var terms = [token]
+        for (left, right) in zip(words, words.dropFirst()) {
+            let gap = token[left.endIndex..<right.startIndex]
+            guard gap.count > 1 || gap.contains("\t") else { continue }
+            let folder = token[..<left.endIndex]
+            let filename = String(token[right.startIndex...])
+            guard folder != ".", folder != "..", !(filename as NSString).pathExtension.isEmpty else { continue }
+            terms.append("\(folder)/\(filename)")
+            terms.append(filename)
+            break
+        }
         let remainder = String(token[words[1].startIndex...])
-        return words.count == 2 ? [token, remainder] : [token, remainder, String(last)]
+        for suffix in [remainder, String(last)] where !terms.contains(suffix) {
+            terms.append(suffix)
+        }
+        return terms
     }
 
     func resolveSelection(token: String, contextDirectories: [URL],
@@ -117,7 +131,7 @@ final class FileNameResolver {
             condition.lock(); defer { condition.unlock() }
             guard !done, hits[index][quality, default: [:]].count < 128 else { return }
             hits[index][quality, default: [:]][match.url] = match
-            if quality == .exact {
+            if index == 0 && quality == .exact {
                 catalogHasExact = catalogHasExact || fromCatalog
                 until = min(until, Date().addingTimeInterval(0.2))
                 condition.signal()
@@ -133,19 +147,17 @@ final class FileNameResolver {
         private var catalogHasExact = false
         func catalogAnswer() -> (Int, [Match])? {
             condition.lock(); defer { condition.unlock() }
-            guard catalogHasExact else { return nil }
-            for (i, byKind) in hits.enumerated() {
-                if let files = byKind[.exact], !files.isEmpty {
-                    done = true
-                    return (i, Array(files.values))
-                }
-            }
-            return nil
+            guard catalogHasExact, let files = hits[0][.exact], !files.isEmpty else { return nil }
+            done = true
+            return (0, Array(files.values))
         }
         func best() -> (Int, [Match]) {
             condition.lock(); defer { condition.unlock() }
             while !done, Date() < until { _ = condition.wait(until: until) }
             done = true
+            if let files = hits[0][.exact] ?? hits[0][.excludedExact], !files.isEmpty {
+                return (0, Array(files.values))
+            }
             for quality in MatchKind.allCases {
                 for (i, byQuality) in hits.enumerated() {
                     if let found = byQuality[quality], !found.isEmpty { return (i, Array(found.values)) }
@@ -188,11 +200,17 @@ final class FileNameResolver {
     private func search(_ names: [SearchName], context: [URL], deadline: Date) -> (Int, [Match]) {
         let results = Results(count: names.count, until: deadline)
         let recent = recentRoots()
+        var contextFallbacks: [Int: [Match]] = [:]
         for (i, name) in names.enumerated() {
             guard !name.token.isEmpty else { continue }
             let hits = context.compactMap { makeMatch(url: $0.appendingPathComponent(name.token)) }
-            if !hits.isEmpty { return (i, deduplicateAndSort(matches: hits, limit: 24, recent: recent)) }
-            if name.relative, let cached = FilenameCache.shared.lookup(token: name.token), let hit = makeMatch(url: cached) {
+            if !hits.isEmpty {
+                if i == 0 { return (i, deduplicateAndSort(matches: hits, limit: 24, recent: recent)) }
+                // A nearby suffix is authoritative for that spelling only.
+                contextFallbacks[i] = hits
+                for hit in hits { results.add(hit, index: i, quality: .exact) }
+            }
+            if i == 0, name.relative, let cached = FilenameCache.shared.lookup(token: name.token), let hit = makeMatch(url: cached) {
                 return (i, [hit])
             }
         }
@@ -210,14 +228,14 @@ final class FileNameResolver {
             let filename = url.lastPathComponent.lowercased()
             for (i, name) in names.enumerated() {
                 guard let quality = name.classify(filename, excluded: !Self.skippedDirectoryNames.isDisjoint(with: url.deletingLastPathComponent().pathComponents)),
-                      !name.relative || matchesSuffix(url.path, suffix: "/" + name.token.lowercased()),
+                      !name.relative || matchesSuffix(url.path, token: name.token, inferred: i > 0),
                       let match = makeMatch(url: url) else { continue }
                 results.add(match, index: i, quality: quality, fromCatalog: fromCatalog)
             }
         }
         // Begin the native catalog query immediately. Searching every spelling with
         // one predicate avoids launching several Spotlight processes per selected name.
-        let exact = names.map { "kMDItemFSName == \"\(Self.spotlightEscaped($0.basename))\"cd" }
+        let exact = Set(names.map(\.basename)).map { "kMDItemFSName == \"\(Self.spotlightEscaped($0))\"cd" }
         let secondary = names.filter { !$0.relative }.map { name -> String in
             if name.ext.isEmpty { return "kMDItemFSName == \"*\(Self.spotlightEscaped(name.basename))*\"cd" }
             let prefix = name.stem.prefix { !SearchName.separators.contains($0) }
@@ -225,12 +243,13 @@ final class FileNameResolver {
         }
         for (i, name) in names.enumerated() {
             let known = catalog.candidates(name.basename, under: catalogScopes).compactMap { path -> Match? in
-                guard !name.relative || matchesSuffix(path, suffix: "/" + name.token.lowercased()) else { return nil }
+                guard !name.relative || matchesSuffix(path, token: name.token, inferred: i > 0) else { return nil }
                 return makeMatch(url: URL(fileURLWithPath: path))
             }
             if !known.isEmpty {
                 let nearby = recent.compactMap { makeMatch(url: $0.appendingPathComponent(name.token)) }
-                return (i, deduplicateAndSort(matches: known + nearby, limit: 24, recent: recent))
+                if i == 0 { return (i, deduplicateAndSort(matches: known + nearby, limit: 24, recent: recent)) }
+                for hit in known + nearby { results.add(hit, index: i, quality: .exact) }
             }
         }
         let exactQueryFinished = DispatchSemaphore(value: 0)
@@ -258,8 +277,8 @@ final class FileNameResolver {
         }
         func finish(_ answer: (Int, [Match])) -> (Int, [Match]) {
             let (index, matches) = answer
-            let sorted = deduplicateAndSort(matches: matches, limit: 24, recent: recent)
-            if names[index].relative, let first = sorted.first {
+            let sorted = deduplicateAndSort(matches: contextFallbacks[index] ?? matches, limit: 24, recent: recent)
+            if index == 0, names[index].relative, let first = sorted.first {
                 FilenameCache.shared.store(token: names[index].token, url: first.url)
             }
             return (index, sorted)
@@ -388,12 +407,12 @@ final class FileNameResolver {
         return sortedMatches(unique, limit: limit, recent: recent)
     }
 
-    /// `suffix` is "/" + the selected fragment. A selection that started
-    /// mid-way through a folder name ("loads/Glance/x.png") still has to end
-    /// the real path, just not at a slash.
-    private func matchesSuffix(_ path: String, suffix: String) -> Bool {
+    /// Explicit path fragments can begin mid-folder ("loads/Glance/x.png").
+    /// An inferred folder column must match the entire parent directory name.
+    private func matchesSuffix(_ path: String, token: String, inferred: Bool) -> Bool {
         let lower = path.lowercased()
-        return lower.hasSuffix(suffix) || lower.hasSuffix(String(suffix.dropFirst()))
+        let suffix = token.lowercased()
+        return lower.hasSuffix(inferred ? "/" + suffix : suffix)
     }
 
     private func isSearchableDirectory(_ url: URL) -> Bool {

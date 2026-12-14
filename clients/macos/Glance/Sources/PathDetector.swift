@@ -291,16 +291,16 @@ class PathDetector {
         // Lookbehind avoids overlap with absolute/home/file:// regexes.
         // The second segment (after the first slash) allows spaces and tabs
         // so paths like "Desktop/work/Project Access Guide.pdf" match. The
-        // first segment stays strict — letting it eat spaces would devour
-        // narrative text leading up to the slash.
+        // first segment accepts spaced middle-dot separators without capturing
+        // arbitrary prose before the path.
         self.relativePathRegex = try! NSRegularExpression(
-            pattern: "(?<![\\p{L}\\p{N}_/~])(?:\\./|\\.\\./)*[\\p{L}\\p{N}_.\\-]+/[\\p{L}\\p{N}_./\\- \\t]+?\\.(?i:\(extAlt))(?![/\\p{L}\\p{N}])",
+            pattern: "(?<![\\p{L}\\p{N}_/~])(?:\\./|\\.\\./)*[\\p{L}\\p{N}\\p{M}_·.\\-]+(?:[ ]+·[ ]+[\\p{L}\\p{N}\\p{M}_·.\\-]+)*/[\\p{L}\\p{N}\\p{M}_·./\\- \\t]+?\\.(?i:\(extAlt))(?![/\\p{L}\\p{N}])",
             options: []
         )
-        // Bare filename: stem ≥1 character, alphanumeric/_/-/., must be standalone
+        // A middle dot and its surrounding spaces belong to the filename. Keep the stem standalone
         // (not preceded by slashes, tildes, dots, dashes, or alphanumerics).
         self.bareFilenameRegex = try! NSRegularExpression(
-            pattern: "(?<![\\p{L}\\p{N}_./~\\-])([\\p{L}\\p{N}_][\\p{L}\\p{N}_.\\- ]*?\\.(?i:\(extAlt))(?![\\p{L}\\p{N}]))(?:\\]?[ \\t]*\\()?",
+            pattern: "(?<![\\p{L}\\p{N}\\p{M}_·./~\\-])([\\p{L}\\p{N}_][\\p{L}\\p{N}\\p{M}_·.\\- \\t]*?\\.(?i:\(extAlt))(?![\\p{L}\\p{N}]))(?:\\]?[ \\t]*\\()?",
             options: []
         )
         self.bareFilenameNoExtRegex = try! NSRegularExpression(
@@ -365,25 +365,58 @@ class PathDetector {
 
         Logger.info("PathDetector: scanning text='\(Logger.redact(truncate(trimmed)))'")
 
-        // A fully selected existing file can be identified even if its format
-        // is unknown. Keep guesses from arbitrary prose on the stricter path.
-        if !trimmed.contains("\n"), !supportsExtension((trimmed as NSString).pathExtension) {
-            let exact: [URL]
-            if trimmed.hasPrefix("file://"), let url = URL(string: trimmed), url.isFileURL {
-                exact = [url]
-            } else if trimmed.hasPrefix("/") || trimmed.hasPrefix("~/") {
-                exact = [URL(fileURLWithPath: UserHome.expandingTilde(trimmed))]
-            } else if !trimmed.contains("/") {
-                exact = contextDirectories.map { $0.appendingPathComponent(trimmed) }
-            } else {
-                exact = []
-            }
-            let files = Self.orderedUnique(exact).filter { url in
-                (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            }
-            if !files.isEmpty { return files.map { localKind(for: $0.path) } }
+        let desktop = URL(fileURLWithPath: UserHome.path, isDirectory: true)
+            .appendingPathComponent("Desktop", isDirectory: true)
+        let context = Self.orderedUnique(contextDirectories)
+        var detected: [DetectedPath] = []
+        var pending: [Substring] = []
+        func flushText() {
+            guard !pending.isEmpty else { return }
+            detected += detectText(pending.joined(separator: "\n"), contextDirectories: contextDirectories)
+            pending.removeAll(keepingCapacity: true)
         }
 
+        // Resolve whole rows before the text parser can split a folder name or
+        // join neighbouring lines. Keep other lines together for wrapped paths.
+        for line in trimmed.split(whereSeparator: \.isNewline) {
+            let name = line.trimmingCharacters(in: .whitespaces)
+            let hits = exactSelectionItems(name, context: context, desktop: desktop)
+            if !hits.isEmpty {
+                flushText()
+                detected += hits
+            } else {
+                pending.append(line)
+            }
+        }
+        if detected.isEmpty { return detectText(trimmed, contextDirectories: contextDirectories) }
+        flushText()
+        var seen = Set<String>()
+        return detected.filter { seen.insert($0.url?.absoluteString ?? $0.unresolvedToken ?? "").inserted }
+    }
+
+    private func exactSelectionItems(_ name: String, context: [URL], desktop: URL) -> [DetectedPath] {
+        let path: String
+        if name.hasPrefix("file://"), let url = URL(string: name), url.isFileURL {
+            path = url.path
+        } else if name.hasPrefix("/") || name.hasPrefix("~/") {
+            path = UserHome.expandingTilde(name)
+        } else {
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), name.utf8.count <= 255
+            else { return [] }
+            let matches = context.map { $0.appendingPathComponent(name, isDirectory: false) }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+            if !matches.isEmpty { return matches.map { localKind(for: $0.path) } }
+            // A copied name may have no source window (for example, the Finder desktop).
+            let path = desktop.appendingPathComponent(name, isDirectory: true).path
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue
+            else { return [] }
+            return [localKind(for: path)]
+        }
+        return FileManager.default.fileExists(atPath: path) ? [localKind(for: path)] : []
+    }
+
+    private func detectText(_ trimmed: String, contextDirectories: [URL]) -> [DetectedPath] {
         func hasConcrete(_ paths: [DetectedPath]) -> Bool { paths.contains { $0.url != nil } }
         var results = collectAll(in: selectionText(joiningWrappedMediaURLs(trimmed)))
         if !hasConcrete(results) {

@@ -58,6 +58,58 @@ final class FilenameCache {
         check(tokens("-a----  2026/12/7  17:37  123 clipboar\r\n                    d-file.png\r\n-a----  2026/12/7  17:40  22 last.md") == ["clipboard-file.png", "last.md"], "wrapped filename")
         check(tokens("a.md\n  b.png") == ["a.md", "b.png"], "independent rows")
         check(tokens("Read(src/Glance.App/Peek/file.cs)") == ["src/Glance.App/Peek/file.cs"], "extension in directory")
+        let fullName = "苍龙 · 龙头特写.png"
+        let full = try file("Desktop/星渊 · 驭龙/" + fullName)
+        let short = try file("Other/龙头特写.png")
+        let shortContext = [short.deletingLastPathComponent()]
+        check(tokens(fullName) == [fullName], "keep the complete middle-dot filename")
+        check(tokens("assets/" + fullName) == ["assets/" + fullName], "keep the relative path and middle dot")
+        check(tokens("星渊 · 驭龙/" + fullName) == ["星渊 · 驭龙/" + fullName], "keep the middle-dot directory")
+        check(await search(fullName, in: shortContext) == [full], "full filename on disk beats a nearby suffix")
+        check(await search("缺失 · 龙头特写.png", in: shortContext) == [short], "suffix fallback when full name is absent")
+        let spacedName = "苍龙  龙头特写.png"
+        let nested = try file("Desktop/苍龙/龙头特写.png")
+        _ = try file("Desktop/新苍龙/龙头特写.png")
+        let otherNested = try file("Other/苍老/龙头特写.png")
+        check(tokens(spacedName) == [spacedName], "preserve repeated spaces for exact lookup")
+        check(await search(spacedName, in: shortContext) == [nested], "folder and filename beat an unrelated nearby file")
+        check(await search("苍老  龙头特写.png") == [otherNested], "use the selected folder's exact name")
+        let literal = try file("Project/" + spacedName)
+        check(await search(spacedName, in: [nested.deletingLastPathComponent().deletingLastPathComponent()]) == [literal],
+              "literal spaces in a filename beat an inferred directory")
+        let multiWord = try file("Desktop/星渊 · 驭龙/龙头 特写.png")
+        for separator in ["   ", "\t"] {
+            let selection = "星渊 · 驭龙" + separator + "龙头 特写.png"
+            check(tokens(selection) == [selection], "preserve folder and filename columns")
+            check(await search(selection, in: shortContext) == [multiWord], "spaces within both columns")
+        }
+        check(await search("没有这个目录  龙头特写.png", in: shortContext) == [short], "missing folder still allows filename fallback")
+        let desktop = root.appendingPathComponent("Desktop", isDirectory: true)
+        let folderNames = ["红火蚁林间漫步", "黄鹤楼讲解展台", "澄川制药厂", "科普视频参考", "蝴蝶破蛹", "粤看粤爱",
+                           "星渊 · 驭龙", "蝴蝶破蛹 · AI原创"]
+        let folders = folderNames.map { desktop.appendingPathComponent($0, isDirectory: true) }
+        for folder in folders { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        func selectedFolders(_ text: String, in context: [URL] = []) -> [URL] {
+            detector.detectAll(text, contextDirectories: context).compactMap { hit in
+                guard case .localFolder(let url) = hit else { return nil }
+                return url
+            }
+        }
+        for folder in folders {
+            check(selectedFolders(folder.lastPathComponent) == [folder], "single Desktop folder")
+        }
+        let folderList = folderNames.joined(separator: "\n")
+        check(selectedFolders(folderList) == folders, "Desktop folder multiselection in order")
+        let otherFolder = root.appendingPathComponent(folderNames[0], isDirectory: true)
+        try fm.createDirectory(at: otherFolder, withIntermediateDirectories: false)
+        check(selectedFolders(folderNames[0], in: [root]) == [otherFolder], "source folder beats Desktop")
+        let finderItems = [otherFolder] + folders
+        check(selectedFolders(finderItems.map(\.absoluteString).joined(separator: "\n")) == finderItems,
+              "Finder URLs preserve the location and order of folders with identical names")
+        let mixedFile = try file("Desktop/Notes.md")
+        let mixedSelection = [folders[0], mixedFile, folders[7]]
+        check(detector.detectAll(mixedSelection.map(\.absoluteString).joined(separator: "\n")).compactMap(\.url)
+              == mixedSelection, "mixed Finder file and folder selection")
         let odd = try file("out/thing.unknown")
         let note = try file("Project/Read Me.md")
         let paths = detector.detectAll("built \(odd.path) and wrote \"\(note.path)\"").compactMap(\.url)

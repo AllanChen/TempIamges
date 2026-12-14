@@ -337,7 +337,7 @@ class SelectedTextExtractor {
 
     func readClipboardDirectly() -> SelectionResult? {
         let pb = NSPasteboard.general
-        guard let text = pb.string(forType: .string) else {
+        guard let text = selectionText(on: pb) else {
             Logger.info("SelectedTextExtractor: Clipboard contains no text")
             return nil
         }
@@ -348,6 +348,17 @@ class SelectedTextExtractor {
         }
         Logger.info("SelectedTextExtractor: Direct clipboard read='\(Logger.redact(trimmed))' (no bounds)")
         return SelectionResult(text: trimmed, bounds: nil)
+    }
+
+    // Finder supplies one file URL per selected item. Preserve path boundaries
+    // (including encoded spaces and newlines) for the same pipeline as text selections.
+    private func selectionText(on pasteboard: NSPasteboard) -> String? {
+        let urls = (pasteboard.pasteboardItems ?? []).compactMap { item -> String? in
+            guard let raw = item.string(forType: .fileURL),
+                  let url = URL(string: raw), url.isFileURL else { return nil }
+            return url.absoluteString
+        }
+        return urls.isEmpty ? pasteboard.string(forType: .string) : urls.joined(separator: "\n")
     }
 
     // MARK: - Clipboard fallback (universal, works in VSCode/Cursor/Sublime/web)
@@ -372,7 +383,7 @@ class SelectedTextExtractor {
         let deadline = Date().addingTimeInterval(0.25)
         while Date() < deadline {
             if pb.changeCount != oldChangeCount {
-                copied = pb.string(forType: .string)
+                copied = selectionText(on: pb)
                 break
             }
             Thread.sleep(forTimeInterval: 0.01)
