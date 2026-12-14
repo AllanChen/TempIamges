@@ -1,8 +1,8 @@
 # Windows 客户端发行与官网下载按钮
 
-## 待办：Windows 1.1.9 的官网发布（2026-12-10，需要在 Mac 上完成）
+## 待办：Windows 1.1.10 的官网发布（2026-12-14，需要在 Mac 上完成）
 
-Windows 1.1.9 已打包、打标签（`windows-v1.1.9`）并上传，两个安装包可以直链下载；**官网的下载按钮和自动更新源仍是 0.1.1**，所以用户还收不到。Windows 版本号从这一版起跟随 macOS（0.1.2 → 1.1.9）。
+Windows 1.1.10 已打包、打标签（`windows-v1.1.10`）并上传，两个安装包可以直链下载；**官网的下载按钮和自动更新源仍是 0.1.1**，所以用户还收不到。Windows 版本号从这一版起跟随 macOS（0.1.2 → 1.1.9）。
 
 没能从 Windows 发布机完成的原因：
 
@@ -15,13 +15,13 @@ Windows 1.1.9 已打包、打标签（`windows-v1.1.9`）并上传，两个安�
 ```sh
 git fetch origin
 git switch website/ops
-git merge --ff-only origin/website/windows-1.1.9
+git merge --ff-only origin/website/windows-1.1.10
 # 然后按 website/ops 上 website/static/README.md 的方式构建并发布
 ```
 
-发布后核对：`/download/windows` 跳转到 `Glance-1.1.9-win-x64-Setup.exe`，`/download/windows-zip` 跳转到 `Glance-1.1.9-win-x64.zip`，`/updates/windows.json` 的 `version` 是 `1.1.9`。已安装的 Windows 版会据此自动更新。
+发布后核对：`/download/windows` 跳转到 `Glance-1.1.10-win-x64-Setup.exe`，`/download/windows-zip` 跳转到 `Glance-1.1.10-win-x64.zip`，`/updates/windows.json` 的 `version` 是 `1.1.10`。已安装的 Windows 版会据此自动更新。
 
-还需要有人决定的事：把 `website/ops` 和 `main` 合成一条发布线，并重新发布 Mac 1.1.8。在那之前，任何不含 `website/windows-1.1.9` 这个提交的 `website/ops` 发布都会让 Windows 回到 0.1.1。此前的 `windows-v0.1.3` 标签和安装包没有被任何地方引用。
+还需要有人决定的事：把 `website/ops` 和 `main` 合成一条发布线，并重新发布 Mac 1.1.8。在那之前，任何不含 `website/windows-1.1.10` 这个提交的 `website/ops` 发布都会让 Windows 回到 0.1.1。1.1.9 没有上过官网，`website/windows-1.1.9` 分支已被 `website/windows-1.1.10` 取代；`windows-v0.1.3` 的标签和安装包没有被任何地方引用。
 
 完成后删除本节。
 
