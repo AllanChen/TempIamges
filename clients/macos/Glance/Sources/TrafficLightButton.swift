@@ -13,19 +13,23 @@ final class TrafficLightButton: NSControl {
     private static let dotSize: CGFloat = 12
 
     private let kind: Kind
+    private let color: NSColor
+    private let restingColor: NSColor?
     private let dot = CALayer()
     private let glyph = CAShapeLayer()
     private var isPressed = false
 
-    init(color: NSColor, target: AnyObject? = nil, action: Selector? = nil) {
+    init(color: NSColor, restingColor: NSColor? = nil, target: AnyObject? = nil, action: Selector? = nil) {
+        self.color = color
+        self.restingColor = restingColor
         self.kind = Self.kind(for: color)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
-        dot.backgroundColor = PanelStyle.resolvedCG(color)
+        dot.backgroundColor = PanelStyle.resolvedCG(restingColor ?? color)
         dot.cornerRadius = Self.dotSize / 2
         dot.shadowColor = NSColor.black.withAlphaComponent(0.18).cgColor
-        dot.shadowOpacity = 1
+        dot.shadowOpacity = restingColor == nil ? 1 : 0
         dot.shadowOffset = CGSize(width: 0, height: -1)
         dot.shadowRadius = 1.5
         layer?.addSublayer(dot)
@@ -83,7 +87,11 @@ final class TrafficLightButton: NSControl {
 
     @objc private func groupHoverChanged(_ note: Notification) {
         guard let owner = note.object as? NSView, owner === superview else { return }
-        glyph.isHidden = !((note.userInfo?["hovering"] as? Bool) ?? false)
+        let hovering = note.userInfo?["hovering"] as? Bool ?? false
+        glyph.isHidden = !hovering
+        if let restingColor {
+            dot.backgroundColor = PanelStyle.resolvedCG(hovering ? color : restingColor)
+        }
     }
 
     // MARK: Drawing

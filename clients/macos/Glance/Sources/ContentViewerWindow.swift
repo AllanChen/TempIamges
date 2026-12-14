@@ -1348,27 +1348,31 @@ final class ContentTitlebarView: NSView {
 
     private lazy var lights: [TrafficLightButton] = [
         TrafficLightButton(color: NSColor(srgbRed: 237 / 255, green: 106 / 255, blue: 94 / 255, alpha: 1),
-                           target: self, action: #selector(closeTapped)),
+                           restingColor: ContentChrome.segmentActive, target: self, action: #selector(closeTapped)),
         TrafficLightButton(color: NSColor(srgbRed: 244 / 255, green: 191 / 255, blue: 79 / 255, alpha: 1),
-                           target: self, action: #selector(minimizeTapped)),
+                           restingColor: ContentChrome.segmentActive, target: self, action: #selector(minimizeTapped)),
         TrafficLightButton(color: NSColor(srgbRed: 97 / 255, green: 197 / 255, blue: 84 / 255, alpha: 1),
-                           target: self, action: #selector(zoomTapped)),
+                           restingColor: ContentChrome.segmentActive, target: self, action: #selector(zoomTapped)),
     ]
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ContentChrome.paint(self, ContentChrome.window)
-        for (index, light) in lights.enumerated() {
-            light.frame = NSRect(x: 20 + CGFloat(index) * 20, y: 16, width: 12, height: 12)
-            light.autoresizingMask = [.minYMargin]
-            addSubview(light)
-        }
+        for light in lights { addSubview(light) }
         addSubview(titleLabel)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    override func layout() {
+        super.layout()
+        for (index, light) in lights.enumerated() {
+            light.frame = NSRect(x: 20 + CGFloat(index) * 20, y: floor(bounds.midY - 6),
+                                 width: 12, height: 12)
+        }
+    }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)

@@ -141,7 +141,6 @@ class PreviewPanel: NSPanel {
     private weak var topPillLabel: NSTextField?
     private weak var metaPillFilename: NSTextField?
     private weak var metaPillMeta: NSTextField?
-    private weak var singleCloseBtn: NSButton?
     private weak var singlePinBtn: NSButton?
     private weak var loginButton: NSButton?
     private weak var navBarView: NSView?
@@ -150,7 +149,7 @@ class PreviewPanel: NSPanel {
     private weak var selectedDocumentView: FileContentView?
     // Preserve unsaved text when navigating between results in this panel.
     private var editedDocuments: [URL: FileContentView] = [:]
-    /// When pinned, hidePanel() is ignored and the close (X) button shows.
+    /// Tracks the pin control’s visual state.
     /// New previews via showLoading() reset this to false.
     private var isPinned: Bool = false
     /// Frame saved after the user manually drags the panel.  Used so the
@@ -586,8 +585,6 @@ class PreviewPanel: NSPanel {
 
         let tile = MediaTileView(info: info, style: .singleCard, frame: view.bounds, showsRevealButton: true)
         tile.autoresizingMask = [.width, .height]
-        tile.showsCloseButton = true
-        tile.onClose = { [weak self] in self?.closePanel() }
         tile.onOpenExternally = { [weak self] in self?.closePanel() }
         let infoURL = info.url
         tile.onAction = { NSWorkspace.shared.open(infoURL) }
@@ -600,6 +597,10 @@ class PreviewPanel: NSPanel {
             self.openInViewer(info: self.currentInfos[0], index: 0)
         }
         view.addSubview(tile)
+        let close = Peek.closeOverlay(target: self, action: #selector(closeButtonTapped))
+        close.frame.origin = NSPoint(x: 12, y: view.bounds.height - close.frame.height - 12)
+        close.autoresizingMask = [.minYMargin]
+        view.addSubview(close)
 
         tiles = [tile]
         return view
@@ -773,7 +774,6 @@ class PreviewPanel: NSPanel {
         case .image, .video:
             let tile = MediaTileView(info: info, style: .singleCard, frame: container.bounds)
             tile.autoresizingMask = [.width, .height]
-            tile.onClose = { [weak self] in self?.closePanel() }
             let infoURL = info.url
             tile.onAction = { NSWorkspace.shared.open(infoURL) }
             tile.onDownload = { [weak self, weak tile] in
@@ -804,7 +804,6 @@ class PreviewPanel: NSPanel {
         default:
             let tile = MediaTileView(info: info, style: .singleCard, frame: container.bounds)
             tile.autoresizingMask = [.width, .height]
-            tile.onClose = { [weak self] in self?.closePanel() }
             tile.onOpenExternally = { [weak self] in self?.closePanel() }
             container.addSubview(tile)
             tiles = [tile]
@@ -859,7 +858,6 @@ class PreviewPanel: NSPanel {
                                 width: Peek.iconButtonSide, height: Peek.iconButtonSide)
         closeBtn.tag = 1
         bar.addSubview(closeBtn)
-        singleCloseBtn = closeBtn
         if currentMode == .fileTabs { return bar }
 
         let title: String
@@ -917,7 +915,6 @@ class PreviewPanel: NSPanel {
         if captureTitleForSingle {
             rightBtn.isHidden = true
             singlePinBtn = nil
-            singleCloseBtn = leftBtn
             leftBtn.isHidden = false
         }
 
@@ -1250,7 +1247,6 @@ class PreviewPanel: NSPanel {
     private func togglePin() {
         isPinned.toggle()
         animatePinTransition()
-        singleCloseBtn?.isHidden = !isPinned
     }
 
     private func animatePinTransition() {
@@ -1339,7 +1335,6 @@ class PreviewPanel: NSPanel {
         currentInfos.removeAll()
         loadedMediaByIndex.removeAll()
         singleHeaderTitle = nil
-        singleCloseBtn = nil
         singlePinBtn = nil
         fileTabs = nil
         previewBody = nil
@@ -1562,6 +1557,16 @@ enum Peek {
     /// Footer under the media: 8pt vertical padding around a 33pt identity block.
     static let footerHeight: CGFloat = 49
     static let iconButtonSide: CGFloat = 28
+
+    /// An opaque backing keeps the close glyph visible over light or dark media.
+    static func closeOverlay(target: AnyObject, action: Selector) -> NSView {
+        let button = PeekIconButton(symbol: "xmark", tooltip: "Close".localized, target: target, action: action)
+        let backing = NSView(frame: button.bounds)
+        ContentChrome.paint(backing, PanelStyle.surface)
+        backing.layer?.cornerRadius = PanelStyle.Radius.control
+        backing.addSubview(button)
+        return backing
+    }
 
     static func label(_ text: String, font: NSFont, color: NSColor) -> NSTextField {
         let label = NSTextField(labelWithString: text)
@@ -1900,7 +1905,6 @@ final class MediaTileView: NSView {
     /// singleCard: identity footer below the media (`16 · Peek / Image`).
     private var footerView: NSView?
     private var footerRule: NSView?
-    private var closeBtn: PeekIconButton?
     private var inspectBtn: PeekCenteredButton?
     private var revealBtn: PeekIconButton?
     private var filenameLabel: NSTextField?
@@ -1921,7 +1925,6 @@ final class MediaTileView: NSView {
     private var player: AVPlayer?
     private var endObserver: NSObjectProtocol?
 
-    var onClose: (() -> Void)?
     var onAction: (() -> Void)?
     var onDownload: (() -> Void)?
     /// Called when the user clicks anywhere on the tile body (used to open
@@ -1932,10 +1935,6 @@ final class MediaTileView: NSView {
     /// Called after the tile hands its content off to an external app
     /// (e.g. revealing a folder in Finder) so the panel can dismiss itself.
     var onOpenExternally: (() -> Void)?
-    /// The single-image Peek has no title bar, so its footer carries close.
-    var showsCloseButton = false {
-        didSet { refreshFooterControls() }
-    }
     private var openableIconView: NSImageView?
     /// Type-specific SF Symbol shown behind the spinner while the tile is
     /// still loading. Hidden once `setLoaded` runs.
@@ -2100,7 +2099,7 @@ final class MediaTileView: NSView {
     }
 
     /// Footer actions from `16 · Peek / Image`: reveal for local media,
-    /// Inspect where a click on the tile opens Inspect, and close.
+    /// and Inspect where a click on the tile opens Inspect.
     private func refreshFooterControls() {
         guard let footer = footerView else { return }
         let tapOpensInspect: Bool
@@ -2119,22 +2118,11 @@ final class MediaTileView: NSView {
         }
         inspectBtn?.isHidden = !tapOpensInspect
 
-        if showsCloseButton, closeBtn == nil {
-            let btn = PeekIconButton(symbol: "xmark", tooltip: "Close".localized,
-                                     target: self, action: #selector(closeTapped))
-            footer.addSubview(btn)
-            closeBtn = btn
-        }
-        closeBtn?.isHidden = !showsCloseButton
         relayoutChildren()
     }
 
     @objc private func inspectTapped() {
         onTileTap?()
-    }
-
-    @objc private func closeTapped() {
-        onClose?()
     }
 
     /// Install a kind-specific colored icon behind the spinner so each tile
@@ -2281,7 +2269,6 @@ final class MediaTileView: NSView {
             view.frame = NSRect(x: right, y: floor((h - height) / 2), width: width, height: height)
             right -= 10
         }
-        place(closeBtn, width: side, height: side)
         if let inspectBtn, !inspectBtn.isHidden {
             place(inspectBtn, width: inspectBtn.fittingWidth, height: 27)
         }

@@ -241,7 +241,7 @@ final class PeekMiniPanel: NSPanel {
         if takeFocus { makeKey() }
     }
 
-    func dismiss() {
+    @objc func dismiss() {
         guard isVisible else { return }
         resetMedia()
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
@@ -429,6 +429,12 @@ final class PeekMiniPanel: NSPanel {
                                                      ("esc", "Close".localized)])
         }
 
+        // The flipped card keeps the control in its upper left as media finishes loading.
+        if infos.count <= 1 {
+            let close = Peek.closeOverlay(target: self, action: #selector(dismiss))
+            close.frame.origin = NSPoint(x: Metric.inset + 4, y: Metric.inset + 4)
+            card.addSubview(close)
+        }
         let height = card.subviews.map(\.frame.maxY).max().map { $0 + 1 } ?? 200
         place(cardSize: NSSize(width: Metric.width, height: height))
     }
