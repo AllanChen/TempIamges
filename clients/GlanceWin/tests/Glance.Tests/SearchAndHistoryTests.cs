@@ -98,7 +98,10 @@ public sealed class SearchAndHistoryTests : IDisposable
         // macOS ec38f5c.
         Assert.Equal(["notes.md"], FileNameResolver.SearchTerms("notes.md"));
         Assert.Equal(["75481 SCRIPT.md", "SCRIPT.md"], FileNameResolver.SearchTerms("75481 SCRIPT.md"));
-        Assert.Equal(["Read Team  Notes.md", "Team  Notes.md", "Notes.md"], FileNameResolver.SearchTerms("Read Team  Notes.md"));
+        Assert.Equal(["Read Team Notes.md", "Team Notes.md", "Notes.md"], FileNameResolver.SearchTerms("Read Team Notes.md"));
+        // macOS b171a86: two spaces may separate a folder column from the name; that reading comes
+        // right after the literal name, and the spaces inside the remainder are still kept.
+        Assert.Equal(["Read Team  Notes.md", @"Read Team\Notes.md", "Notes.md", "Team  Notes.md"], FileNameResolver.SearchTerms("Read Team  Notes.md"));
         Assert.Equal([@"my docs\a b.md"], FileNameResolver.SearchTerms(@"my docs\a b.md"));
         Assert.Equal(["two words"], FileNameResolver.SearchTerms("two words"));
     }
@@ -108,7 +111,7 @@ public sealed class SearchAndHistoryTests : IDisposable
     {
         var home = Path.Combine(_dir, "home");
         var desktop = Directory.CreateDirectory(Path.Combine(home, "Desktop")).FullName;
-        foreach (var name in new[] { "Team  Notes.md", "Notes.md", "my photo.png", "photo.png" })
+        foreach (var name in new[] { "Team Notes.md", "Notes.md", "my photo.png", "photo.png" })
             await File.WriteAllBytesAsync(Path.Combine(desktop, name), [1]);
 
         var env = new ResolverEnvironment(home, desktop, Path.Combine(home, "Documents"), Path.Combine(home, "Downloads"), []);
@@ -118,9 +121,9 @@ public sealed class SearchAndHistoryTests : IDisposable
         Assert.Equal("my photo.png", whole.Term);
         Assert.Equal("my photo.png", Path.GetFileName(Assert.Single(whole.Matches).Path));
 
-        var remainder = await resolver.ResolveSelectionAsync("Read Team  Notes.md");
-        Assert.Equal("Team  Notes.md", remainder.Term);
-        Assert.Equal("Team  Notes.md", Path.GetFileName(Assert.Single(remainder.Matches).Path));
+        var remainder = await resolver.ResolveSelectionAsync("Read Team Notes.md");
+        Assert.Equal("Team Notes.md", remainder.Term);
+        Assert.Equal("Team Notes.md", Path.GetFileName(Assert.Single(remainder.Matches).Path));
 
         var last = await resolver.ResolveSelectionAsync("please open photo.png");
         Assert.Equal("photo.png", last.Term);

@@ -10,6 +10,8 @@ public interface IFileProbe
     bool FileExists(string path);
     bool DirectoryExists(string path);
     string HomeDirectory { get; }
+    /// <summary>The user's Desktop folder (it can be redirected, e.g. into OneDrive).</summary>
+    string DesktopDirectory => Path.Combine(HomeDirectory, "Desktop");
     string ExpandEnvironmentVariables(string value);
 }
 
@@ -19,6 +21,7 @@ public sealed class RealFileProbe : IFileProbe
     public bool FileExists(string path) => File.Exists(path);
     public bool DirectoryExists(string path) => Directory.Exists(path);
     public string HomeDirectory => Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    public string DesktopDirectory => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
     public string ExpandEnvironmentVariables(string value) => Environment.ExpandEnvironmentVariables(value);
 }
 
@@ -93,17 +96,22 @@ public sealed class PathDetector
         _posix = Make(@"(?<![\p{L}\p{N}_.:~\\/%-])/" + PosixChar + tail);
         // An extension followed by a separator is a folder name, not the end of the path:
         // "src\Glance.App\Peek\MediaPreview.cs" must not stop at "src\Glance.App" (".app" is a known format).
-        _relative = Make(@"(?<![\p{L}\p{N}_/\\~:%])(?:\.{1,2}[\\/])*[\p{L}\p{N}_.\-]+[\\/][\p{L}\p{N}_.\\/\- \t()]+?\.(?i:" + ext + @")(?![\p{L}\p{N}\\/])");
+        // A middle dot with its spaces belongs to a name ("星渊 · 驭龙\苍龙 · 龙头特写.png", macOS b171a86);
+        // the first segment takes it only in that spaced form, so prose before a path stays out.
+        _relative = Make(@"(?<![\p{L}\p{N}_/\\~:%])(?:\.{1,2}[\\/])*[\p{L}\p{N}\p{M}_·.\-]+(?:[ ]+·[ ]+[\p{L}\p{N}\p{M}_·.\-]+)*[\\/][\p{L}\p{N}\p{M}_·.\\/\- \t()]+?\.(?i:" + ext + @")(?![\p{L}\p{N}\\/])");
         // Group 1 is the name (stem of 1+ characters, e.g. "a.svg"; macOS 9769fab); an optional
-        // "](" or " (" after it marks a link like "a.gif (dir/a.gif)".
-        _bareFile = Make(@"(?<![\p{L}\p{N}_./\\~:%-])([\p{L}\p{N}_][\p{L}\p{N}_.\- ]*?\.(?i:" + ext + @")(?![\p{L}\p{N}]))(?:\]?[ \t]*\()?");
+        // "](" or " (" after it marks a link like "a.gif (dir/a.gif)". Tabs are kept: a tab or a
+        // run of spaces can separate a folder column from the name (FileNameResolver.SearchTerms).
+        _bareFile = Make(@"(?<![\p{L}\p{N}\p{M}_·./\\~:%-])([\p{L}\p{N}_][\p{L}\p{N}\p{M}_·.\- \t]*?\.(?i:" + ext + @")(?![\p{L}\p{N}]))(?:\]?[ \t]*\()?");
         _extTail = Make(@"\.(?i:" + ext + @")(?![\p{L}\p{N}])");
         _bareNoExt = Make(@"(?<![\p{L}\p{N}_./\\~:%-])[\p{L}\p{N}_][\p{L}\p{N}_\-]{2,29}(?![\p{L}\p{N}])");
 
-        // A row of PowerShell / cmd "dir" (… time, size, name) or of "ls -l" for an older file
-        // (mode … month, day, year, name). PowerShell folder rows ("d----") have no size column.
-        _listingRow = Make(@"^(?:(?![ \t]*d[-a-z]{4,5}[ \t])(?:.*[ \t])?\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?[ \t]+\d[\d,.]*"
-                           + @"|[ \t]*[-dlbcps][-rwxsStT]{9}\S*[ \t].*[ \t]\S{1,5}[ \t]+\d{1,2}[ \t]+\d{4})[ \t]+(?<name>\S.*)$");
+        // A row of "ls -l" (mode … month, day, then the year or — for a recent file — the time,
+        // name) or of PowerShell / cmd "dir" (… time, size, name). The "ls" form comes first: its
+        // time is followed by the name, which may itself start with digits ("12:40 01 My Notes.md").
+        // PowerShell folder rows ("d----") have no size column.
+        _listingRow = Make(@"^(?:[ \t]*[-dlbcps][-rwxsStT]{9}\S*[ \t].*[ \t]\S{1,5}[ \t]+\d{1,2}[ \t]+(?:\d{4}|\d{1,2}:\d{2}(?::\d{2})?)"
+                           + @"|(?![ \t]*d[-a-z]{4,5}[ \t])(?:.*[ \t])?\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[AaPp][Mm])?[ \t]+\d[\d,.]*)[ \t]+(?<name>\S.*)$");
 
         _driveFolder = Make(@"(?<![\p{L}\p{N}_])[A-Za-z]:\\[^""'<>|*?,\n\r\t]*");
         _uncFolder = Make(@"(?<![\p{L}\p{N}_\\])\\\\[^\\/\s""'<>|*?,]+\\[^""'<>|*?,\n\r\t]*");
@@ -125,29 +133,76 @@ public sealed class PathDetector
         var trimmed = text.Trim();
         if (trimmed.Length == 0) return [];
         if (trimmed.Length > MaxTextLength) trimmed = trimmed[..MaxTextLength];
+        // One pair of quotes around the whole selection is not part of the name.
+        if (trimmed.Length >= 2 && trimmed[0] is '"' or '\'' or '`' && trimmed[^1] == trimmed[0]
+            && trimmed.IndexOf(trimmed[0], 1) == trimmed.Length - 1)
+        {
+            trimmed = trimmed[1..^1].Trim();
+            if (trimmed.Length == 0) return [];
+        }
 
         try
         {
-            if (ExactExistingFile(trimmed, contextDirectories ?? []) is { } exact) return [exact];
-            var results = CollectAll(trimmed);
-            if (results.Count == 0)
+            var lines = trimmed.Split('\n');
+            if (lines.Length > MaxExactLines) return DetectText(trimmed);
+
+            // A line that is exactly an existing file or folder is taken whole, before the text
+            // patterns can split a folder name or join neighbouring lines (macOS b171a86). The
+            // lines in between still go through the text patterns together, for wrapped paths.
+            var context = (contextDirectories ?? []).Where(d => !string.IsNullOrEmpty(d))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            var detected = new List<DetectedPath>();
+            var pending = new List<string>();
+            var exactLines = 0;
+            void FlushText()
             {
-                // Soft-wrapped editors and OCR break long URLs/paths across lines.
-                var unwrapped = UnwrapLines(trimmed);
-                if (unwrapped != trimmed) results = CollectAll(unwrapped);
+                if (pending.Count == 0) return;
+                var chunk = string.Join("\n", pending).Trim();
+                if (chunk.Length > 0) detected.AddRange(DetectText(chunk));
+                pending.Clear();
             }
-            else
+            foreach (var line in lines)
             {
-                results = RejoinWrappedNames(trimmed, results);
+                var hits = ExactSelectionItems(line.Trim(), context);
+                if (hits.Count == 0)
+                {
+                    pending.Add(line);
+                    continue;
+                }
+                FlushText();
+                detected.AddRange(hits);
+                exactLines++;
             }
-            Log.Info($"PathDetector: detected {results.Count} candidate(s)");
-            return results;
+            if (exactLines == 0) return DetectText(trimmed);
+            FlushText();
+            Log.Info($"PathDetector: {exactLines} line(s) name an existing file or folder");
+            return detected.DistinctBy(d => d.Key, StringComparer.Ordinal).ToList();
         }
         catch (RegexMatchTimeoutException)
         {
             Log.Warning("PathDetector: regex timed out; selection ignored");
             return [];
         }
+    }
+
+    /// <summary>Above this many lines a selection is prose or a log: its lines are not checked one by one.</summary>
+    private const int MaxExactLines = 64;
+
+    private List<DetectedPath> DetectText(string trimmed)
+    {
+        var results = CollectAll(trimmed);
+        if (results.Count == 0)
+        {
+            // Soft-wrapped editors and OCR break long URLs/paths across lines.
+            var unwrapped = UnwrapLines(trimmed);
+            if (unwrapped != trimmed) results = CollectAll(unwrapped);
+        }
+        else
+        {
+            results = RejoinWrappedNames(trimmed, results);
+        }
+        Log.Info($"PathDetector: detected {results.Count} candidate(s)");
+        return results;
     }
 
     /// <summary>
@@ -209,37 +264,48 @@ public sealed class PathDetector
     }
 
     /// <summary>
-    /// A selection that is exactly the path of an existing file is recognized even when its
-    /// format is unknown (macOS ec38f5c). Guesses from longer text stay on the stricter path.
+    /// What a line names when it is exactly an existing file or folder, of any format (macOS
+    /// ec38f5c, b171a86): a full path (a row of an Explorer selection), or a bare name in a folder
+    /// the selection came from — in every such folder that has it, closest first. A folder name
+    /// with no source folder is looked up on the Desktop, where a copied name often comes from.
+    /// Guesses from longer text stay on the stricter text patterns.
     /// </summary>
-    private DetectedPath? ExactExistingFile(string trimmed, IReadOnlyList<string> contextDirectories)
+    private List<DetectedPath> ExactSelectionItems(string line, IReadOnlyList<string> contextDirectories)
     {
-        var candidate = trimmed.Trim('"');
-        if (candidate.Any(char.IsControl) || candidate.Length == 0
-            || FileKinds.AllLocal.Contains(FileKinds.ExtensionOf(candidate))) return null;
+        var name = line.Length >= 2 && line[0] == '"' && line[^1] == '"' ? line[1..^1] : line;
+        if (name.Length == 0 || name.Any(char.IsControl)) return [];
 
-        if (!IsRooted(candidate))
+        if (IsRooted(name))
         {
-            // A bare name ("Makefile", "notes.xyz") counts only where the selection came from.
-            if (candidate.IndexOfAny(['\\', '/', ':', '*', '?', '<', '>', '|']) >= 0 || candidate.Contains("..")) return null;
-            foreach (var directory in contextDirectories)
-            {
-                var nearby = Path.Combine(directory, candidate);
-                if (!_fs.FileExists(nearby)) continue;
-                Log.Info($"PathDetector: exact file '{Log.Redact(nearby)}' in the source folder");
-                return new DetectedPath(DetectedKind.LocalOther, nearby);
-            }
-            return null;
+            string? local;
+            if (name.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+                local = Uri.TryCreate(name, UriKind.Absolute, out var uri) && uri.IsFile ? uri.LocalPath : null;
+            else
+                local = ToLocalPath(name);
+            if (local is null || local.Contains("..")) return [];
+            if (_fs.FileExists(local)) return [LocalKind(local)];
+            // "/tmp" has no drive: as a folder it would be whatever the current drive happens to have.
+            var hasRoot = IsDrivePath(local) || local.StartsWith(@"\\");
+            return hasRoot && _fs.DirectoryExists(local) ? [new DetectedPath(DetectedKind.LocalFolder, TrimFolder(local))] : [];
         }
 
-        string? local;
-        if (candidate.StartsWith("file:", StringComparison.OrdinalIgnoreCase))
-            local = Uri.TryCreate(candidate, UriKind.Absolute, out var uri) && uri.IsFile ? uri.LocalPath : null;
-        else
-            local = ToLocalPath(candidate);
-        if (local is null || local.Contains("..") || !_fs.FileExists(local)) return null;
-        Log.Info($"PathDetector: exact file '{Log.Redact(local)}'");
-        return new DetectedPath(DetectedKind.LocalOther, local);
+        // Windows ignores a trailing dot, so "build." at the end of a sentence would name the folder "build".
+        if (name.Length > 255 || name[^1] == '.' || name.Contains("..")
+            || name.IndexOfAny(['\\', '/', ':', '*', '?', '<', '>', '|', '"']) >= 0) return [];
+
+        var nearby = new List<DetectedPath>();
+        foreach (var directory in contextDirectories)
+        {
+            var path = Path.Combine(directory, name);
+            if (_fs.FileExists(path)) nearby.Add(LocalKind(path));
+            else if (_fs.DirectoryExists(path)) nearby.Add(new DetectedPath(DetectedKind.LocalFolder, TrimFolder(path)));
+        }
+        if (nearby.Count > 0) return nearby;
+
+        var desktop = _fs.DesktopDirectory;
+        if (desktop.Length == 0) return [];
+        var folder = Path.Combine(desktop, name);
+        return _fs.DirectoryExists(folder) ? [new DetectedPath(DetectedKind.LocalFolder, folder)] : [];
     }
 
     /// <summary>Classifies an existing local path (used to rehydrate search results).</summary>
@@ -368,6 +434,13 @@ public sealed class PathDetector
         var foldersOnTheWay = results.Where(r => r.IsLocal)
             .SelectMany(r => (Path.GetDirectoryName(r.Value) ?? "").Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // The same folder read as a site ("glance.app -> D:\…\glance.app\bin\…"), unless the text
+        // spells it as a URL (macOS a6ce8bd).
+        results.RemoveAll(r => r.IsResolved && !r.IsLocal
+                               && Uri.TryCreate(r.Value, UriKind.Absolute, out var site)
+                               && site.AbsolutePath is "" or "/" && site.Query.Length == 0
+                               && foldersOnTheWay.Contains(site.Host)
+                               && !text.Contains("://" + site.Host, StringComparison.OrdinalIgnoreCase));
 
         var bareCount = 0;
         foreach (Match m in _bareFile.Matches(text))

@@ -47,9 +47,22 @@ public sealed class SelectionReader
     public Task<SelectionResult?> ReadClipboardAsync() =>
         Task.Run(() =>
         {
-            var text = ClipboardSnapshot.ReadText(_clipboardOwner);
+            var text = SelectionText();
             return string.IsNullOrWhiteSpace(text) ? null : new SelectionResult(text, SelectionSource.Clipboard);
         });
+
+    /// <summary>
+    /// What the clipboard holds as a selection. Explorer copies the selected files and folders as
+    /// a file list with no text: each becomes one line with its full path, in the selected order,
+    /// and goes through the same pipeline as selected text (macOS b171a86, Finder file URLs).
+    /// </summary>
+    private string? SelectionText()
+    {
+        var files = ClipboardSnapshot.ReadFileDrop(_clipboardOwner, MaxCopiedFiles);
+        return files.Count > 0 ? string.Join("\n", files) : ClipboardSnapshot.ReadText(_clipboardOwner);
+    }
+
+    private const int MaxCopiedFiles = 64;
 
     private static string? ReadViaAutomation()
     {
@@ -93,7 +106,7 @@ public sealed class SelectionReader
 
         // Let the source app finish writing all of its formats.
         Thread.Sleep(30);
-        var text = ClipboardSnapshot.ReadText(_clipboardOwner);
+        var text = SelectionText();
         snapshot?.Restore(_clipboardOwner);
         return text is { Length: > MaxChars } ? text[..MaxChars] : text;
     }
