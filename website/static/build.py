@@ -31,11 +31,11 @@ SAME_AS = [SUPPORT_X_URL, TELEGRAM_URL, "https://www.macosmenubar.com/glance-pre
            "https://www.indiehackers.com/product/glance-preview"]
 SUPPORT_X_HANDLE = "@Sir03834855"
 SUPPORT_X = f'<a href="{SUPPORT_X_URL}" target="_blank" rel="noopener">{SUPPORT_X_HANDLE}</a>'
-VERSION = "1.1.6"
+VERSION = "1.1.9"
 DMG = f"/download/Glance-{VERSION}.dmg"
 # A pre-release version keeps beta positioning; a final version must ship a notarized DMG.
 PRERELEASE = "-" in VERSION
-UPDATED = "2026-12-03"
+UPDATED = "2026-12-17"
 # IndexNow ownership key. It is public by design: the deploy script pings
 # api.indexnow.org with changed URLs, and engines verify it at /<key>.txt.
 INDEXNOW_KEY = "909a04701230a0b72c22faa5c10d16e1"
