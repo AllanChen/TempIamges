@@ -31,7 +31,7 @@ SAME_AS = [SUPPORT_X_URL, TELEGRAM_URL, "https://www.macosmenubar.com/glance-pre
            "https://www.indiehackers.com/product/glance-preview"]
 SUPPORT_X_HANDLE = "@Sir03834855"
 SUPPORT_X = f'<a href="{SUPPORT_X_URL}" target="_blank" rel="noopener">{SUPPORT_X_HANDLE}</a>'
-VERSION = "1.1.9"
+VERSION = "1.1.10"
 DMG = f"/download/Glance-{VERSION}.dmg"
 # A pre-release version keeps beta positioning; a final version must ship a notarized DMG.
 PRERELEASE = "-" in VERSION
