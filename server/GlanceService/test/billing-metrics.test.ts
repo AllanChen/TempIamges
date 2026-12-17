@@ -18,6 +18,28 @@ async function paidOrder(id:string,intent:string,userID=1){
   await env.DB.prepare("UPDATE orders SET status='paid',paid_at=?,paid_amount=1200,payment_method='wechat',billing_mode='test' WHERE id=?").bind(ago(1),id).run();
 }
 describe('billing analytics',()=>{
+  it('counts distinct refresh days and excludes other Pro sources and mock payments',async()=>{
+    const id=crypto.randomUUID();
+    for(const feature of ['live_start','live_repeat','live_refresh','live_refresh','live_compare'])
+      expect((await event('feature_click',id,USER_TOKEN,{feature})).status).toBe(202);
+    expect((await metrics()).live.usage).toEqual({started:1,repeated:1,refreshed:1,reused:0});
+    await env.DB.prepare("UPDATE billing_events SET created_at=? WHERE id=(SELECT id FROM billing_events WHERE feature='live_refresh' LIMIT 1)").bind(ago(1)).run();
+    expect((await metrics()).live.usage.reused).toBe(1);
+    await event('pro_offer',id,USER_TOKEN,{feature:'live_panel'});
+    await event('checkout_click',id,USER_TOKEN,{feature:'pro'});
+    expect((await metrics()).live.purchases.buyers).toBe(0);
+    await env.DB.prepare("UPDATE billing_events SET created_at=?,trial_started_at=? WHERE kind IN ('pro_offer','checkout_click')").bind(ago(18),ago(26)).run();
+    await paidOrder('live_order',id);
+    await env.DB.prepare("UPDATE orders SET product='pro',credits=0,created_at=?,paid_at=? WHERE id='live_order'").bind(ago(17),ago(16)).run();
+    expect((await metrics()).live.purchases).toEqual({buyers:1,retained:1});
+    await env.DB.prepare("UPDATE orders SET payment_method='mock' WHERE id='live_order'").run();
+    expect((await metrics()).live.purchases.buyers).toBe(0);
+    await env.DB.prepare("UPDATE orders SET payment_method='wechat',user_id=2 WHERE id='live_order'").run();
+    expect((await metrics()).live.purchases.buyers).toBe(0);
+    await env.DB.prepare("UPDATE orders SET user_id=1 WHERE id='live_order'").run();
+    await env.DB.prepare("UPDATE billing_events SET feature='pro' WHERE kind='pro_offer'").run();
+    expect((await metrics()).live.purchases.buyers).toBe(0);
+  });
   it('protects the admin report, validates events and keeps content out of storage',async()=>{
     expect((await api('/api/admin/v2/billing/metrics',{token:USER_TOKEN})).status).toBe(401);
     expect((await event('invented')).status).toBe(400);

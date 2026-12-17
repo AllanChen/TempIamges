@@ -1227,3 +1227,34 @@
 "The update signature could not be verified." = "无法验证更新签名。";
 "Glance %@ is available." = "Glance %@ 已可用。";
 "This version requires a manual download." = "此版本需要手动下载。";
+
+/* Live Preview */
+"Stop" = "停止";
+"Resume" = "继续";
+"Paused" = "已暂停";
+"Stopped" = "已停止";
+"Paused · file changed" = "已暂停，文件有更新";
+"Cannot load file · retry" = "读取失败，请重试";
+"Showing previous version · retry" = "显示上一版，请重试";
+"Static HTML" = "静态 HTML";
+"Choose file…" = "选择文件…";
+"Choose project…" = "选择项目目录…";
+"Record versions" = "记录版本";
+"Stop recording" = "停止记录";
+"Clear versions" = "清除版本";
+"Select for comparison" = "选为对比基准";
+"Compare with selection" = "与所选版本对比";
+"Save As…" = "另存为…";
+"Hide Live tips" = "关闭 Live 提示";
+"Unsupported file" = "不支持此文件";
+"Version not saved" = "版本保存失败";
+"Cannot load history" = "历史记录读取失败";
+"Cannot clear history" = "清除历史失败";
+"Choose a new filename" = "另存失败，请换一个新文件名";
+"Edit with AI" = "用 AI 再改一版";
+"Project" = "项目";
+"Cannot save settings" = "设置保存失败";
+"No history" = "暂无历史版本";
+"Show Live tips" = "开启 Live 提示";
+"Version history" = "历史版本";
+"Updated" = "已更新";

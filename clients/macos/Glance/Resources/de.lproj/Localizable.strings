@@ -1111,3 +1111,34 @@
 "The update signature could not be verified." = "Die Signatur des Updates konnte nicht überprüft werden.";
 "Glance %@ is available." = "Glance %@ ist verfügbar.";
 "This version requires a manual download." = "Diese Version muss manuell heruntergeladen werden.";
+
+/* Live Preview */
+"Stop" = "Stopp";
+"Resume" = "Fortsetzen";
+"Paused" = "Pausiert";
+"Stopped" = "Gestoppt";
+"Paused · file changed" = "Pausiert · Datei geändert";
+"Cannot load file · retry" = "Laden fehlgeschlagen · erneut versuchen";
+"Showing previous version · retry" = "Vorige Version · erneut versuchen";
+"Static HTML" = "Statisches HTML";
+"Choose file…" = "Datei auswählen…";
+"Choose project…" = "Projekt wählen…";
+"Record versions" = "Versionen speichern";
+"Stop recording" = "Aufzeichnung beenden";
+"Clear versions" = "Versionen löschen";
+"Select for comparison" = "Als Referenz auswählen";
+"Compare with selection" = "Mit Auswahl vergleichen";
+"Save As…" = "Sichern unter …";
+"Hide Live tips" = "Live-Tipps ausblenden";
+"Unsupported file" = "Datei nicht unterstützt";
+"Version not saved" = "Version nicht gespeichert";
+"Cannot load history" = "Verlauf nicht verfügbar";
+"Cannot clear history" = "Verlauf konnte nicht gelöscht werden";
+"Choose a new filename" = "Neuen Dateinamen wählen";
+"Edit with AI" = "Mit KI bearbeiten";
+"Project" = "Projekt";
+"Cannot save settings" = "Einstellungen nicht gespeichert";
+"No history" = "Kein Verlauf";
+"Show Live tips" = "Live-Tipps anzeigen";
+"Version history" = "Versionsverlauf";
+"Updated" = "Aktualisiert";

@@ -1111,3 +1111,34 @@
 "The update signature could not be verified." = "アップデートの署名を検証できませんでした。";
 "Glance %@ is available." = "Glance %@ を利用できます。";
 "This version requires a manual download." = "このバージョンは手動でダウンロードしてください。";
+
+/* Live Preview */
+"Stop" = "停止";
+"Resume" = "再開";
+"Paused" = "一時停止中";
+"Stopped" = "停止中";
+"Paused · file changed" = "一時停止中・変更あり";
+"Cannot load file · retry" = "読み込み失敗・再試行";
+"Showing previous version · retry" = "前の版を表示中・再試行";
+"Static HTML" = "静的 HTML";
+"Choose file…" = "ファイルを選択…";
+"Choose project…" = "プロジェクトを選択…";
+"Record versions" = "バージョンを記録";
+"Stop recording" = "記録を停止";
+"Clear versions" = "バージョンを削除";
+"Select for comparison" = "比較元にする";
+"Compare with selection" = "選択した版と比較";
+"Save As…" = "別名で保存…";
+"Hide Live tips" = "Live のヒントを非表示";
+"Unsupported file" = "非対応のファイル";
+"Version not saved" = "保存できませんでした";
+"Cannot load history" = "履歴の読み込み失敗";
+"Cannot clear history" = "履歴の削除失敗";
+"Choose a new filename" = "別のファイル名で保存してください";
+"Edit with AI" = "AI で再編集";
+"Project" = "プロジェクト";
+"Cannot save settings" = "設定の保存失敗";
+"No history" = "履歴なし";
+"Show Live tips" = "Live のヒントを表示";
+"Version history" = "バージョン履歴";
+"Updated" = "更新済み";

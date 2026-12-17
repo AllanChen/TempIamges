@@ -179,6 +179,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     private let saveButton = ContentSegmentButton(text: "Save".localized)
     private var findButton = NSButton()     // toggles the find bar
     private let gitDiffButton = ContentSegmentButton(text: "Diff".localized)
+    private var liveButton = NSButton()
     private var locateButton = NSButton()   // Reveal in Finder, local-only
     private let statusBar = ContentStatusBar()  // path · kind · size · modified
     private let addressBar = NSTextField()
@@ -195,7 +196,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     private enum Kind { case webpage, markdown, text, pdf, image }
     private var kind: Kind = .webpage
     private var currentURL: URL? {
-        didSet { locateButton.isHidden = currentURL?.isFileURL != true }
+        didSet { locateButton.isHidden = currentURL?.isFileURL != true; liveButton.isHidden = !LivePreview.supports(currentURL) }
     }
     private var currentMediaInfo: MediaInfo?
     private var currentGitContext: GitDiffService.Context?
@@ -386,6 +387,9 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
                                       target: self, action: #selector(locateTapped))
         locateButton.isHidden = true
         actionHost.addSubview(locateButton)
+        liveButton = PeekIconButton(symbol: "waveform", tooltip: "Live", target: self, action: #selector(openLive))
+        liveButton.isHidden = true
+        actionHost.addSubview(liveButton)
 
         gitDiffButton.target = self
         gitDiffButton.action = #selector(gitDiffTapped)
@@ -477,7 +481,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         let host = tabActions ?? titlebar
         let groupMinX = ContentChrome.layoutTrailingControls(
             in: host,
-            icons: [locateButton, findButton],
+            icons: [locateButton, liveButton, findButton],
             group: actionGroup,
             segments: [
                 (saveButton, ContentSegmentButton.width(for: ["Save".localized, "Saved ✓".localized])),
@@ -488,7 +492,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
             // The same controls travel with their document, including unsaved drafts.
             if groupMinX != 0 {
                 tabActions.setFrameSize(NSSize(width: host.frame.width - groupMinX, height: host.frame.height))
-                for control in [locateButton, findButton, actionGroup] as [NSView] {
+                for control in [locateButton, liveButton, findButton, actionGroup] as [NSView] {
                     control.frame.origin.x -= groupMinX
                 }
                 onTabActionsResized?()
@@ -646,6 +650,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
             let html = ContentViewerWindow.wrapMarkdownInHTML(raw, documentTop: ContentChrome.documentTop)
             await MainActor.run {
                 guard let self, self.currentURL == url else { return }
+                LivePreview.notePeek(url)
                 self.webView.loadHTMLString(html, baseURL: url)
                 self.showWebView()
                 self.hideLoading()
@@ -764,6 +769,10 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
                 window.makeKeyAndOrderFront(nil)
             }
         }
+    }
+
+    @objc private func openLive() {
+        if let currentURL { LivePreview.open(currentURL) }
     }
 
     @objc private func locateTapped() {

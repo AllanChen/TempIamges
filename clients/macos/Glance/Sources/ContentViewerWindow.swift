@@ -23,6 +23,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     private let actionGroup = ContentSegmentGroup()
     private let saveButton = ContentSegmentButton(text: "Save".localized)
     private var findButton = NSButton()     // toggles the find bar
+    private var liveButton = NSButton()
     private var locateButton = NSButton()   // Reveal in Finder, local-only
     private let statusBar = ContentStatusBar()  // path · kind · size · modified
     private let addressBar = NSTextField()
@@ -49,7 +50,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     private enum Kind { case webpage, markdown, text, pdf }
     private var kind: Kind = .webpage
     private var currentURL: URL? {
-        didSet { locateButton.isHidden = currentURL?.isFileURL != true }
+        didSet { locateButton.isHidden = currentURL?.isFileURL != true; liveButton.isHidden = !LivePreview.supports(currentURL) }
     }
     /// True once the editable text view has unsaved user edits. Drives whether
     /// the always-visible Save button is clickable.
@@ -227,6 +228,9 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
                                       target: self, action: #selector(locateTapped))
         locateButton.isHidden = true
         titlebar.addSubview(locateButton)
+        liveButton = PeekIconButton(symbol: "waveform", tooltip: "Live", target: self, action: #selector(openLive))
+        liveButton.isHidden = true
+        titlebar.addSubview(liveButton)
 
         saveButton.activatesWhenEnabled = true
         saveButton.keyEquivalent = "s"
@@ -286,7 +290,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     private func layoutToolbarButtons() {
         let groupMinX = ContentChrome.layoutTrailingControls(
             in: titlebar,
-            icons: [locateButton, findButton],
+            icons: [locateButton, liveButton, findButton],
             group: actionGroup,
             segments: [(saveButton, ContentSegmentButton.width(for: ["Save".localized, "Saved ✓".localized]))]
         )
@@ -427,6 +431,10 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         } else if !textScroll.isHidden {
             invokeTextFinder(.showFindInterface)
         }
+    }
+
+    @objc private func openLive() {
+        if let currentURL { LivePreview.open(currentURL) }
     }
 
     @objc private func locateTapped() {

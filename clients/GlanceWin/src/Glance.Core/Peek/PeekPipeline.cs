@@ -91,7 +91,7 @@ public sealed class PeekPipeline
     /// </summary>
     /// <param name="onProgress">Called (on any thread) with the items so far, before the last search finishes.</param>
     public async Task<IReadOnlyList<PeekItem>> ResolveAsync(PeekDetection detection, CancellationToken cancellationToken,
-        IReadOnlyList<string>? contextDirectories = null, Action<IReadOnlyList<PeekItem>>? onProgress = null)
+        IReadOnlyList<string>? contextDirectories = null, Action<IReadOnlyList<PeekItem>>? onProgress = null, string? project = null)
     {
         var items = detection.Resolved.Select(p => new PeekItem(p, detection.HintFor(p))).ToList();
         if (!detection.NeedsSearch) return items;
@@ -133,7 +133,13 @@ public sealed class PeekPipeline
             await Task.WhenAny(pending.Select(i => searches[i]));
             cancellationToken.ThrowIfCancellationRequested();
             var finished = pending.Where(i => searches[i].IsCompleted).ToList();
-            foreach (var i in finished) results[i] = (await searches[i]).Matches;
+            foreach (var i in finished)
+            {
+                var matches = (await searches[i]).Matches;
+                results[i] = string.IsNullOrEmpty(project) ? matches : matches.OrderByDescending(m =>
+                    m.Path.StartsWith(Path.TrimEndingDirectorySeparator(project) + Path.DirectorySeparatorChar,
+                        StringComparison.OrdinalIgnoreCase)).ToArray();
+            }
             pending.RemoveAll(finished.Contains);
 
             var before = items.Count;

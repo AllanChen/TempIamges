@@ -1225,3 +1225,34 @@
 "The update signature could not be verified." = "The update signature could not be verified.";
 "Glance %@ is available." = "Glance %@ is available.";
 "This version requires a manual download." = "This version requires a manual download.";
+
+/* Live Preview */
+"Stop" = "Stop";
+"Resume" = "Resume";
+"Paused" = "Paused";
+"Stopped" = "Stopped";
+"Paused · file changed" = "Paused · file changed";
+"Cannot load file · retry" = "Cannot load file · retry";
+"Showing previous version · retry" = "Showing previous version · retry";
+"Static HTML" = "Static HTML";
+"Choose file…" = "Choose file…";
+"Choose project…" = "Choose project…";
+"Record versions" = "Record versions";
+"Stop recording" = "Stop recording";
+"Clear versions" = "Clear versions";
+"Select for comparison" = "Select for comparison";
+"Compare with selection" = "Compare with selection";
+"Save As…" = "Save As…";
+"Hide Live tips" = "Hide Live tips";
+"Unsupported file" = "Unsupported file";
+"Version not saved" = "Version not saved";
+"Cannot load history" = "Cannot load history";
+"Cannot clear history" = "Cannot clear history";
+"Choose a new filename" = "Choose a new filename";
+"Edit with AI" = "Edit with AI";
+"Project" = "Project";
+"Cannot save settings" = "Cannot save settings";
+"No history" = "No history";
+"Show Live tips" = "Show Live tips";
+"Version history" = "Version history";
+"Updated" = "Updated";

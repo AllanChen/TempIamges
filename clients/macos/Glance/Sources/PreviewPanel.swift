@@ -388,6 +388,7 @@ class PreviewPanel: NSPanel {
             if let m = media {
                 loadedMediaByIndex[index] = m
                 tile.setLoaded(m)
+                LivePreview.notePeek(m.info.url)
                 if index < currentInfos.count {
                     var updatedInfo = currentInfos[index]
                     updatedInfo.applicationIcon = m.info.applicationIcon
@@ -601,6 +602,12 @@ class PreviewPanel: NSPanel {
         close.frame.origin = NSPoint(x: 12, y: view.bounds.height - close.frame.height - 12)
         close.autoresizingMask = [.minYMargin]
         view.addSubview(close)
+        if LivePreview.supports(infoURL) {
+            let live = PeekIconButton(symbol: "waveform", tooltip: "Live", target: self, action: #selector(openLive))
+            live.frame.origin = NSPoint(x: 48, y: close.frame.minY)
+            live.autoresizingMask = [.minYMargin]
+            view.addSubview(live)
+        }
 
         tiles = [tile]
         return view
@@ -744,6 +751,12 @@ class PreviewPanel: NSPanel {
             actions.addSubview(compare)
             x += Peek.iconButtonSide + 4
         }
+        if LivePreview.supports(currentInfos[selectedIndex].url) {
+            let live = PeekIconButton(symbol: "waveform", tooltip: "Live", target: self, action: #selector(openLive))
+            live.frame.origin = NSPoint(x: x, y: 8)
+            actions.addSubview(live)
+            x += Peek.iconButtonSide + 4
+        }
         if currentInfos[selectedIndex].revealURL != nil {
             let reveal = PeekIconButton(symbol: "folder", tooltip: "Reveal in Finder".localized,
                                         target: self, action: #selector(revealSelectedFile))
@@ -753,6 +766,11 @@ class PreviewPanel: NSPanel {
         }
         actions.setFrameSize(NSSize(width: x + 16, height: 44))
         fileTabs.showActions(actions)
+    }
+
+    @objc private func openLive() {
+        guard currentInfos.indices.contains(selectedIndex) else { return }
+        LivePreview.open(currentInfos[selectedIndex].url)
     }
 
     @objc private func revealSelectedFile() {

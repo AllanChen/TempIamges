@@ -5,7 +5,7 @@ import { requestDevice } from './entitlements';
 import { BillingError, billingBody, billingReply, isoNow, readPricing,sha256 } from './pricing';
 
 const kinds = new Set(['trial_started','first_preview_success','login_prompt','login_success','insufficient','pro_offer','locked_click','trial_activity','checkout_click','feature_click']);
-const features = new Set(['widget','compare','convert','compress','copy','export','edit','ocr','base64','pro','credits','account']);
+const features = new Set(['live_peek','live_hint','live_start','live_refresh','live_panel','live_repeat','live_compare','widget','compare','convert','compress','copy','export','edit','ocr','base64','pro','credits','account']);
 export async function recordBillingEvent(env:Env,request:Request) {
   const body=await billingBody(request),device=await requestDevice(request);
   const user=request.headers.has('Authorization')?await authenticatedUser(env,request):null;
@@ -114,8 +114,42 @@ export async function billingMetrics(env:Env,request:Request) {
       WHERE paid_at>=? AND COALESCE(payment_method,'')!='mock' AND billing_mode='prod' GROUP BY product`,[from]),
     all(`SELECT feature,COUNT(*) clicks FROM billing_events WHERE kind='locked_click' AND created_at>=? GROUP BY feature ORDER BY clicks DESC`,[from])
   ]);
+  // Keep source attribution separate from all-Pro totals. Only a real, matching
+  // checkout can count. Trial maturity and the refund window are separate clocks.
+  const [usage,purchases,comparison]=await Promise.all([
+    one(`WITH devices AS (
+      SELECT device_hash,
+        MAX(feature='live_repeat') repeated, MAX(feature='live_start') started,
+        COUNT(DISTINCT CASE WHEN feature='live_refresh' THEN date(created_at) END) active_days
+      FROM billing_events WHERE kind='feature_click' AND feature IN ('live_repeat','live_start','live_refresh')
+        AND created_at BETWEEN ? AND ? AND device_hash IS NOT NULL GROUP BY device_hash)
+      SELECT COUNT(*) FILTER(WHERE repeated=1) repeated,COUNT(*) FILTER(WHERE started=1) started,
+        COUNT(*) FILTER(WHERE active_days>0) refreshed,COUNT(*) FILTER(WHERE active_days>1) reused FROM devices`,[from,until]),
+    one(`WITH attributed AS (
+      SELECT DISTINCT o.user_id,o.id,o.paid_at,o.status,o.refund_status,o.refunded_at,e.trial_started_at
+      FROM billing_events e JOIN billing_events c ON c.journey_id=e.journey_id AND c.device_hash=e.device_hash
+        AND c.kind='checkout_click' AND c.feature='pro' AND c.created_at>=e.created_at
+      JOIN orders o ON o.billing_intent_id=c.journey_id AND o.user_id=c.user_id AND o.created_at>=c.created_at
+      WHERE e.kind='pro_offer' AND e.feature IN ('live_panel','live_hint') AND e.created_at BETWEEN ? AND ?
+        AND o.billing_mode='prod' AND o.product='pro' AND o.paid_amount>0 AND o.paid_at BETWEEN o.created_at AND ?
+        AND o.payment_method NOT IN ('mock','gift','grant') AND (e.user_id IS NULL OR e.user_id=o.user_id)
+        AND NOT EXISTS (SELECT 1 FROM orders prior WHERE prior.user_id=o.user_id AND prior.product='pro'
+          AND prior.billing_mode='prod' AND prior.paid_at<o.paid_at AND prior.payment_method!='mock' AND prior.paid_amount>0))
+      SELECT COUNT(DISTINCT user_id) buyers,
+        COUNT(DISTINCT CASE WHEN status='paid' AND refunded_at IS NULL AND COALESCE(refund_status,'') IN ('','rejected')
+          AND julianday(paid_at)+14<=julianday(?) AND julianday(trial_started_at)+?+7<=julianday(?)
+          AND julianday(paid_at) BETWEEN julianday(trial_started_at) AND julianday(trial_started_at)+?+7
+          AND trial_started_at>=? THEN user_id END) retained FROM attributed`,
+      [from,until,until,until,config.trialDays,until,config.trialDays,from]),
+    one(`SELECT COUNT(*) tasks,COALESCE(SUM(t.credit_cost),0) credits,
+      COALESCE(SUM(CASE WHEN EXISTS(SELECT 1 FROM user_credit_ledger l WHERE l.id='refund:'||t.id)
+        THEN t.credit_cost ELSE 0 END),0) refundedCredits, COUNT(DISTINCT t.topup_order_id) linkedTopups
+      FROM widget_tasks t WHERE t.type='production' AND t.created_at BETWEEN ? AND ? AND EXISTS(
+        SELECT 1 FROM billing_events e WHERE e.feature='live_compare' AND e.kind='feature_click'
+        AND e.journey_id=t.billing_intent_id AND t.owner_id='user_'||e.user_id)`,[from,until])
+  ]);
   const launch=await launchMetrics(env,from,until,environment);
-  return billingReply({launch,environment,from,until,days,requestedFrom,instrumentedSince:since,login:ratio(login!.numerator,login!.denominator),giftDepletion:ratio(gift!.numerator,gift!.denominator),
+  return billingReply({live:{usage,purchases,comparison},launch,environment,from,until,days,requestedFrom,instrumentedSince:since,login:ratio(login!.numerator,login!.denominator),giftDepletion:ratio(gift!.numerator,gift!.denominator),
     insufficientTopup:ratio(insufficient!.numerator,insufficient!.denominator),topupTaskSubmission:ratio(taskResume!.numerator,taskResume!.denominator),
     trialActivity:ratio(trial!.active,trial!.denominator),trialConversion:ratio(trial!.converted,trial!.mature),payments,paymentMethods:methods,
     taskRefunds,cancellations:ratio(cancellations!.numerator,cancellations!.denominator),refunds,lockedClicks:locks,

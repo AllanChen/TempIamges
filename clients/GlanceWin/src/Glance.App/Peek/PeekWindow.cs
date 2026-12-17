@@ -63,6 +63,7 @@ internal sealed class PeekWindow : FloatingWindow
         Content = root;
     }
 
+    public event Action<MediaInfo>? LiveRequested;
     public event Action<MediaInfo>? OpenRequested;
 
     /// <summary>The items currently shown (with any dimensions / sizes discovered while loading).</summary>
@@ -470,6 +471,8 @@ internal sealed class PeekWindow : FloatingWindow
         if (target is not null)
         {
             var info = target();
+            if (LiveWindow.Supports(info))
+                buttons.Children.Add(Spaced(Ui.IconButton(Ui.GlyphPlay, "Live", () => LiveRequested?.Invoke(target()))));
             buttons.Children.Add(Spaced(Ui.IconButton(Ui.GlyphOpen, OpenTooltip(info), () => OpenRequested?.Invoke(target()))));
             if (info.IsLocal)
                 buttons.Children.Add(Spaced(Ui.IconButton(Ui.GlyphFolder, L.T("Show in Explorer"), () => RevealRequested?.Invoke(target()))));

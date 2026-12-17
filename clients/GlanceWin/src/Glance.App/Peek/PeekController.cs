@@ -57,6 +57,12 @@ internal sealed class PeekController
         _recent = recent;
         _home = home;
 
+        _window.LiveRequested += info =>
+        {
+            if (!LiveWindow.Supports(info)) return;
+            ClosePeek();
+            new LiveWindow(info.Location, _settings, _router).Show();
+        };
         _window.OpenRequested += info =>
         {
             // The other images of this Peek fill the Image Inspect filmstrip.
@@ -264,7 +270,8 @@ internal sealed class PeekController
                 if (id != _requestId) return;
                 loading.Add(ShowMoreAsync(ToInfos(partial), id, ct));
             });
-            items = await _pipeline.ResolveAsync(detection, ct, context, OnProgress);
+            items = await _pipeline.ResolveAsync(detection, ct, context, OnProgress,
+                LiveWindow.Enabled ? _settings.Current.LiveProject : null);
             if (id != _requestId) return;
             if (items.Count == 0)
             {

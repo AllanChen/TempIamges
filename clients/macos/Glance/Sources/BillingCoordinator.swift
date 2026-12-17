@@ -170,7 +170,7 @@ final class BillingCoordinator {
   /// Preflight only: no task, upload or debit exists until completion returns a quote.
   /// `onNeedsAttention` fires once if the check needs the user (an error, or a top-up) and so shows a panel.
   func confirmWidgetTask(widget: WidgetManifest, command: WidgetCommand, mediaURLs: [URL],
-                         over parent: NSWindow?, onNeedsAttention: (() -> Void)? = nil,
+                         over parent: NSWindow?, liveCompare: Bool = false, onNeedsAttention: (() -> Void)? = nil,
                          completion: @escaping (WidgetTaskQuote?) -> Void) {
     let panel = makePanel(over: parent)
     retain(panel)
@@ -179,6 +179,9 @@ final class BillingCoordinator {
     var finished = false
     var checking = false
     panel.taskJourneyID = UUID().uuidString
+    if liveCompare {
+      BillingManager.shared.track("feature_click", journeyID: panel.taskJourneyID, feature: "live_compare")
+    }
     var evidence: WidgetVideoEvidence?
     var preparedVideoURL: URL?
     var presented = false
@@ -299,8 +302,9 @@ final class BillingCoordinator {
     }
     panel.present(over: parent)
   }
-  func showPro(over parent: NSWindow? = nil) {
+  func showPro(over parent: NSWindow? = nil, source: String = "pro") {
     let panel = makePanel(over: parent)
+    panel.proSource = source
     retain(panel)
     BillingManager.shared.refreshPricing { result in
       switch result {

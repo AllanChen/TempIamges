@@ -238,6 +238,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         previewPanel?.onSelectFile = { [weak self] url in self?.fileNameResolver?.recordOpenedFile(url) }
         previewPanel?.onDismiss = { [weak self] in self?.invalidateActiveRequest() }
         let mini = PeekMiniPanel(imageLoader: imageLoader!)
+        LivePreview.compare = { [weak self] urls in
+            let items = urls.map { MediaInfo(url: $0, isLocal: true, kind: .image) }
+            self?.openPeekInspect(infos: items, focusedIndex: 0)
+        }
         mini.onInspect = { [weak self] infos, focusedIndex in
             self?.openPeekInspect(infos: infos, focusedIndex: focusedIndex)
         }
@@ -679,6 +683,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                                  at anchor: CGPoint,
                                  requestID: UInt64) {
         guard requestID == activeRequestID else { return }
+        let project = LivePreview.project
         let uniqueTokens = NSOrderedSet(array: tokens).array as? [String] ?? tokens
         
         // 先显示 loading 面板，让用户知道搜索正在进行
@@ -752,13 +757,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
             showNewRows()
             for token in uniqueTokens {
                 group.enter()
-                resolver.resolveSelection(token: token, contextDirectories: contextDirectories,
+                resolver.resolveSelection(token: token, contextDirectories: contextDirectories + [project].compactMap { $0 },
                                           isCurrent: { requestID == self.activeRequestID }) { _, matches in
                     // Closest to any of the selection's folders first; ties keep the resolver's order.
                     func distance(_ url: URL) -> Int {
                         contextDirectories.map { Self.treeDistance(from: $0, to: url) }.min() ?? 0
                     }
                     let sorted = matches.enumerated().sorted {
+                        if let project {
+                            let root = project.standardizedFileURL.path + "/"
+                            let left = $0.element.url.standardizedFileURL.path.hasPrefix(root)
+                            let right = $1.element.url.standardizedFileURL.path.hasPrefix(root)
+                            if left != right { return left }
+                        }
                         let a = distance($0.element.url), b = distance($1.element.url)
                         return a != b ? a < b : $0.offset < $1.offset
                     }.map(\.element)

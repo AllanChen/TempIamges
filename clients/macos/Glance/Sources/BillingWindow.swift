@@ -46,6 +46,7 @@ final class BillingWindow: NSPanel, NSWindowDelegate, NSTextFieldDelegate {
   var taskCost: Int?
   var pendingTaskCount = 0
   var onCheckout: ((String, BillingPack?, BillingTier?, String, BillingPrice) -> Void)?
+  var proSource = "pro"
   var proJourneyID: String?
   var taskJourneyID: String?
   var taskTopupOrderID: String?
@@ -925,7 +926,7 @@ final class BillingWindow: NSPanel, NSWindowDelegate, NSTextFieldDelegate {
     }
     if proJourneyID == nil {
       proJourneyID = UUID().uuidString
-      manager.track("pro_offer", journeyID: proJourneyID, feature: "pro")
+      manager.track("pro_offer", journeyID: proJourneyID, feature: proSource)
     }
     if manager.entitlements?.licenseStatus == "active" && !manager.hasPro {
       showDevices()

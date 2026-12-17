@@ -198,6 +198,7 @@ final class PeekMiniPanel: NSPanel {
             let index = start + offset
             if let media {
                 self.loaded[index] = media
+                if index == self.focused { LivePreview.notePeek(media.info.url) { [weak self] in self?.render() } }
                 if case .video(let url, _, _) = media {
                     self.probeCodec(url, token: token)
                     if self.infos.count > 1 { self.loadVideoThumbnail(url, token: token) }
@@ -288,6 +289,7 @@ final class PeekMiniPanel: NSPanel {
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         switch event.keyCode {
+        case 37 where flags.isEmpty && LivePreview.supports(focusedRevealURL): openLive()
         case 53: dismiss()
         case 36, 76: primaryAction()
         case 49 where isSingleVideo: togglePlayback()
@@ -356,6 +358,12 @@ final class PeekMiniPanel: NSPanel {
         }
     }
 
+    @objc private func openLive() {
+        guard let url = focusedRevealURL else { return }
+        dismiss()
+        LivePreview.open(url)
+    }
+
     @objc private func revealFocused() {
         guard let url = focusedRevealURL else { return }
         dismiss()
@@ -413,7 +421,8 @@ final class PeekMiniPanel: NSPanel {
                 attachPlayer(url: url, to: view, duration: info.duration)
             }
             y += height
-            addInfo(y: y, name: info.filename, meta: meta(for: info), showCopy: true)
+            let hint = LivePreview.suggested == info.url ? "L · Live".localized : meta(for: info)
+            addInfo(y: y, name: info.filename, meta: hint, showCopy: true)
             let keys: [(String, String)] = info.kind == .video
                 ? [("space", ((player?.rate ?? 0) != 0 ? "Pause" : "Play").localized),
                    ("↵", "Open in Inspect".localized), ("esc", "Close".localized)]
@@ -560,7 +569,13 @@ final class PeekMiniPanel: NSPanel {
     /// `info` frame: name (13 medium) and mono meta, plus Copy / Reveal buttons.
     private func addInfo(y: CGFloat, name: String, meta: String, showCopy: Bool) {
         let x = Metric.inset
-        let textWidth: CGFloat = showCopy ? 216 : (focusedRevealURL == nil ? 280 : 248)
+        let live = showCopy && LivePreview.supports(focusedRevealURL)
+        if live {
+            let button = PeekIconButton(symbol: "waveform", tooltip: "Live (L)", target: self, action: #selector(openLive))
+            button.frame = NSRect(x: x + 196, y: y + 12, width: 28, height: 28)
+            card.addSubview(button)
+        }
+        let textWidth: CGFloat = live ? 184 : (showCopy ? 216 : (focusedRevealURL == nil ? 280 : 248))
         card.addSubview(MiniText(frame: NSRect(x: x + 8, y: y + 10, width: textWidth, height: 16), text: name,
                                  font: .systemFont(ofSize: 13, weight: .medium), color: PanelStyle.textPrimary))
         card.addSubview(MiniText(frame: NSRect(x: x + 8, y: y + 29, width: textWidth, height: 13), text: meta,

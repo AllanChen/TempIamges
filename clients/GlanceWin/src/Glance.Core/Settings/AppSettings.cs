@@ -81,6 +81,7 @@ public enum AppLanguage
 /// </summary>
 public sealed record AppSettings
 {
+    public string? LiveProject { get; init; }
     /// <summary>
     /// Peek (select text anywhere, press the hotkey). Opt-in on macOS only because it needs
     /// TCC permissions; Windows needs none, so it is on by default.
