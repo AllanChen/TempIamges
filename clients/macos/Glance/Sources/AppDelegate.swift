@@ -512,7 +512,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         let initialAnchor = PeekMiniAnchor(axSelection: nil, pointer: mousePos)
         peekMini?.showLoading(name: "Searching…".localized, meta: activeSourceAppName ?? "",
                               anchor: initialAnchor, takeFocus: false)
-        selectedTextExtractor?.extractSelection(fromPID: sourcePID) { [weak self] result in
+        selectedTextExtractor?.extractSelection(fromPID: sourcePID,
+                                                allowClipboardFallback: Preferences.shared.readClipboard) { [weak self] result in
             guard let self = self, requestID == self.activeRequestID else { return }
 
             let selected: String
@@ -524,10 +525,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                 selected = result.text
                 contextDirectories = result.contextDirectories
                 bounds = result.bounds
-            } else if Preferences.shared.readClipboard,
-                      let clipboardResult = self.selectedTextExtractor?.readClipboardDirectly() {
-                Logger.info("AppDelegate: AX empty — falling back to clipboard content")
-                selected = clipboardResult.text
             } else {
                 Logger.info("AppDelegate: No selected text to preview")
                 self.isLoadingImage = false

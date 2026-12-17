@@ -191,7 +191,7 @@ class PathDetector {
         "c", "cpp", "cc", "cxx", "h", "hpp",
         "rb", "go", "rs", "php", "cs", "vb", "scala", "lua", "pl", "r",
         "dart", "ex", "exs", "erl", "hs", "ml", "fs", "jl",
-        "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "psm1", "psd1", "reg", "vbs", "xaml", "csproj", "sln", "slnx", "props", "targets",
+        "sh", "command", "bash", "zsh", "fish", "ps1", "bat", "cmd", "psm1", "psd1", "reg", "vbs", "xaml", "csproj", "sln", "slnx", "props", "targets",
         "graphql", "gql", "proto", "vue", "svelte", "astro",
     ]
     /// PDF — previewable in WKWebView (macOS renders PDFs natively).

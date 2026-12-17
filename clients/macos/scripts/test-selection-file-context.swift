@@ -23,6 +23,20 @@ struct SelectionFileContextTests {
         precondition(readmes(in: [remote]) == [other])
         precondition(Set(readmes(in: [remote, marketing])) == Set([other, expected]))
         precondition(detector.detectAll("README.md").first?.unresolvedToken == "README.md")
+        // A spaced script name must never degrade into an extensionless
+        // "burst" search, even when a terminal provides no directory.
+        let script = "03 burst.command"
+        let target = marketing.appendingPathComponent(script)
+        try Data("echo example".utf8).write(to: target)
+        try Data().write(to: remote.appendingPathComponent("burst.png"))
+        let unresolved = detector.detectAll(script)
+        precondition(unresolved.count == 1 && unresolved.first?.unresolvedToken == script)
+        for selection in [script, "03\\ burst.command", "`03 burst.command`", target.path] {
+            let hits = detector.detectAll(selection, contextDirectories: [remote, marketing])
+            guard hits.count == 1, case .localText(let url) = hits.first, url == target else {
+                fatalError("Expected a single script text preview for " + selection)
+            }
+        }
         let preceding = "loker@host ppremote % ls\nREADME.md\nloker@host marketing % ls\n"
         let hint = ShellDirectories.promptDirectory(in: preceding)
         precondition(hint == "marketing")

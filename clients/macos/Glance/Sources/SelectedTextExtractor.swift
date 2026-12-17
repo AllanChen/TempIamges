@@ -68,17 +68,31 @@ enum ShellDirectories {
             processes[pid] = Process(ppid: pid_t(info.pbi_ppid), name: name, started: info.pbi_start_tvsec,
                                      hasTerminal: info.e_tdev != 0 && info.e_tdev != UInt32.max)
         }
+        // Otty can insert a root-owned login between the app and our shell.
+        // Full BSD info is unavailable for it. Only bridge the parent link
+        // using short metadata, never query another user's working directory.
+        func loginParent(_ pid: pid_t) -> pid_t? {
+            var info = proc_bsdshortinfo()
+            let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+            guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size,
+                  info.pbsi_uid == 0 else { return nil }
+            let name = withUnsafeBytes(of: info.pbsi_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+            return name == "login" ? pid_t(info.pbsi_ppid) : nil
+        }
         func isDescendant(_ pid: pid_t, of ancestor: pid_t) -> Bool {
             var current = pid
             for _ in 0..<64 {
-                guard let process = processes[current], process.ppid > 1 else { return false }
-                if process.ppid == ancestor { return true }
-                current = process.ppid
+                guard let parent = processes[current]?.ppid ?? loginParent(current), parent > 1 else { return false }
+                if parent == ancestor { return true }
+                current = parent
             }
             return false
         }
-        // Interactive shells only: a controlling terminal rules out scripts' shells.
-        let shells = processes.filter { shellNames.contains($0.value.name) && $0.value.hasTerminal }
+        // Include interactive Codex (it can start in a different directory
+        // from its shell), but never background Codex app servers.
+        let shells = processes.filter {
+            $0.value.hasTerminal && (shellNames.contains($0.value.name) || $0.value.name == "codex")
+        }
             .map { entry in (pid: entry.key, process: entry.value,
                              own: isDescendant(entry.key, of: sourcePID)) }
             .sorted { $0.own != $1.own ? $0.own : $0.process.started > $1.process.started }
@@ -135,7 +149,7 @@ class SelectedTextExtractor {
     /// required on repeat activations: after our own windows take focus, the
     /// system-wide focused element no longer holds the user's selection, but
     /// the source app's focused element still does.
-    func extractSelection(fromPID pid: pid_t?, completion: @escaping (SelectionResult?) -> Void) {
+    func extractSelection(fromPID pid: pid_t?, allowClipboardFallback: Bool = false, completion: @escaping (SelectionResult?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion(nil) }
@@ -149,7 +163,8 @@ class SelectedTextExtractor {
 
             Logger.info("SelectedTextExtractor: AX yielded nothing or timed out, trying clipboard")
 
-            if var selection = self.readViaClipboard() {
+            // Both clipboard routes need the same source context as an AX selection.
+            if var selection = self.readViaClipboard() ?? (allowClipboardFallback ? self.readClipboardDirectly() : nil) {
                 if let pid {
                     let app = AXUIElementCreateApplication(pid)
                     AXUIElementSetMessagingTimeout(app, 0.15)
