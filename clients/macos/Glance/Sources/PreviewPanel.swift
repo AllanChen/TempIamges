@@ -149,6 +149,9 @@ class PreviewPanel: NSPanel {
     private weak var selectedDocumentView: FileContentView?
     // Preserve unsaved text when navigating between results in this panel.
     private var editedDocuments: [URL: FileContentView] = [:]
+    var markdownEditors: [MarkdownEditor] {
+        [selectedDocumentView?.markdownEditor].compactMap { $0 } + editedDocuments.values.map(\.markdownEditor)
+    }
     /// Tracks the pin control’s visual state.
     /// New previews via showLoading() reset this to false.
     private var isPinned: Bool = false
@@ -308,7 +311,13 @@ class PreviewPanel: NSPanel {
         contentPanelOpenedByTileClick = false
         ContentPanel.shared.resetFollowState()
         startFollowingContentPanel()
-        teardownTiles()
+        // A search can replace its loading/partial results several times.
+        // Keep drafts by URL until the preview session actually closes.
+        if let document = selectedDocumentView, document.markdownEditor.isDirty,
+           currentInfos.indices.contains(selectedIndex) {
+            editedDocuments[currentInfos[selectedIndex].url] = document
+        }
+        teardownTiles(keepingMarkdown: true)
         anchorPoint = mouseLocation
         currentMode = accumulating ? .fileTabs : determineMode(for: infos)
         currentInfos = infos
@@ -506,7 +515,12 @@ class PreviewPanel: NSPanel {
     /// Public close entry-point used by AppDelegate when the user re-presses
     /// the hotkey while a preview is already visible (toggle behaviour).
     /// Also dismisses ContentPanel so both panels close together.
+    override func close() {
+        closePanel()
+    }
+
     func closePanel() {
+        guard MarkdownEditor.mayLeave(markdownEditors, in: self, retry: { [weak self] in self?.closePanel() }) else { return }
         onDismiss?()
         forceHidePanel(dismissContent: !contentPanelOpenedByTileClick)
     }
@@ -520,6 +534,9 @@ class PreviewPanel: NSPanel {
 
     /// Always hide, regardless of pinned state.
     private func forceHidePanel(dismissContent: Bool = true) {
+        guard MarkdownEditor.mayLeave(markdownEditors, in: self, retry: { [weak self] in
+            self?.forceHidePanel(dismissContent: dismissContent)
+        }) else { return }
         stopFollowingContentPanel()
         let closingContent = contentView
         NSAnimationContext.runAnimationGroup({ ctx in
@@ -715,6 +732,16 @@ class PreviewPanel: NSPanel {
         loadContent(for: info, into: contentView)
 
         return container
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection([.control, .shift, .option, .command])
+        if flags == .command, event.charactersIgnoringModifiers == "s",
+           let editor = selectedDocumentView?.markdownEditor, editor.canSave {
+            editor.save(in: self)
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
     }
 
     private func selectFile(at index: Int) {
@@ -1347,7 +1374,7 @@ class PreviewPanel: NSPanel {
         }
     }
 
-    private func teardownTiles() {
+    private func teardownTiles(keepingMarkdown: Bool = false) {
         for tile in tiles { tile.teardown() }
         tiles.removeAll()
         currentInfos.removeAll()
@@ -1358,7 +1385,7 @@ class PreviewPanel: NSPanel {
         previewBody = nil
         selectedDocumentView?.stopWebMedia()
         selectedDocumentView = nil
-        editedDocuments.removeAll()
+        editedDocuments = keepingMarkdown ? editedDocuments.filter { $0.value.markdownEditor.isDirty } : [:]
         bottomFilenameLabel = nil
         bottomDimsLabel = nil
         bottomSizeLabel = nil

@@ -126,12 +126,30 @@ final class ContentPanel: NSWindow {
         return NSSize(width: width, height: height)
     }
 
+    var markdownEditor: MarkdownEditor { fileView.markdownEditor }
+
+    private func mayLeave(_ retry: @escaping (ContentPanel) -> Void) -> Bool {
+        MarkdownEditor.mayLeave([markdownEditor], in: self) { [weak self] in
+            if let self { retry(self) }
+        }
+    }
+
+    override func close() {
+        guard mayLeave({ $0.close() }) else { return }
+        markdownEditor.reset()
+        super.close()
+    }
+
     func dismiss() {
+        guard mayLeave({ $0.dismiss() }) else { return }
+        markdownEditor.reset()
         fileView.stopWebMedia()
         orderOut(nil)
     }
 
     override func cancelOperation(_ sender: Any?) {
+        guard mayLeave({ $0.cancelOperation(nil) }) else { return }
+        markdownEditor.reset()
         fileView.stopWebMedia()
         orderOut(nil)
         NotificationCenter.default.post(name: .init("ContentPanelDidClose"), object: self)
@@ -157,6 +175,7 @@ final class ContentPanel: NSWindow {
     }
 
     func load(info: MediaInfo) {
+        guard mayLeave({ $0.load(info: info) }) else { return }
         if info.kind != .image && info.kind != .video {
             hasBeenManuallyMoved = true
             setFrame(ScreenManager.shared.contentFrame(for: Self.windowSize(for: info.kind)), display: true)
@@ -170,6 +189,7 @@ final class ContentPanel: NSWindow {
 final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WKNavigationDelegate {
     var onTitlebarMouseDown: (() -> Void)?
     var onDecodedImageSize: ((CGSize) -> Void)?
+    let markdownEditor = MarkdownEditor()
     private let webView: WKWebView
     private let textView: NSTextView
     private let textScroll: NSScrollView
@@ -276,6 +296,11 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
             tv.backgroundColor = documentBackground
             tv.textContainerInset = NSSize(width: 19, height: 25)
             actionGroup.drawsWell = false
+        }
+        markdownEditor.onChange = { [weak self] in
+            guard let self else { return }
+            self.isDirty = self.markdownEditor.isDirty
+            self.refreshSaveButton()
         }
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
@@ -537,6 +562,8 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     }
 
     func load(info: MediaInfo) {
+        markdownEditor.reset()
+        isDirty = false
         currentMediaInfo = info
         resetGitDiffAvailability()
         showLoading()
@@ -645,16 +672,21 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     }
 
     private func renderMarkdownView(url: URL) {
-        Task.detached { [weak self] in
-            let raw = await ContentViewerWindow.fetchTextContent(from: url)
-            let html = ContentViewerWindow.wrapMarkdownInHTML(raw, documentTop: ContentChrome.documentTop)
-            await MainActor.run {
-                guard let self, self.currentURL == url else { return }
+        if url.isFileURL {
+            markdownEditor.open(url, in: webView) { [weak self] in
                 LivePreview.notePeek(url)
-                self.webView.loadHTMLString(html, baseURL: url)
-                self.showWebView()
-                self.hideLoading()
+                self?.showWebView()
             }
+            return
+        }
+        Task { [weak self] in
+            let raw = await ContentViewerWindow.fetchTextContent(from: url)
+            guard let self, self.currentURL == url else { return }
+            let html = ContentViewerWindow.wrapMarkdownInHTML(raw, documentTop: ContentChrome.documentTop)
+            LivePreview.notePeek(url)
+            self.webView.loadHTMLString(html, baseURL: url)
+            self.showWebView()
+            self.hideLoading()
         }
     }
 
@@ -724,7 +756,7 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     private func refreshSaveButton() {
         saveButton.isHidden = false
         let editable = (kind == .text) && (currentURL?.isFileURL ?? false)
-        saveButton.isEnabled = editable && isDirty
+        saveButton.isEnabled = kind == .markdown ? markdownEditor.canSave : editable && isDirty
     }
 
     @objc private func findTapped() {
@@ -796,6 +828,10 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     }
 
     @objc private func saveTapped() {
+        if kind == .markdown {
+            if let window { markdownEditor.save(in: window) }
+            return
+        }
         guard let window, BillingCoordinator.shared.requireLocalTool("Save".localized, over: window) else { return }
         guard kind == .text, let url = currentURL, url.isFileURL else { return }
         let body = textView.string

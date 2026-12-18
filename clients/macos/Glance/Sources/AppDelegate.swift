@@ -166,6 +166,25 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         return false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let drafts = sender.windows.compactMap { window -> (NSWindow, [MarkdownEditor])? in
+            let editors: [MarkdownEditor]
+            switch window {
+            case let panel as PreviewPanel: editors = panel.markdownEditors
+            case let panel as ContentPanel: editors = [panel.markdownEditor]
+            case let viewer as ContentViewerWindow: editors = [viewer.markdownEditor]
+            default: return nil
+            }
+            return editors.contains(where: { $0.isDirty }) ? (window, editors) : nil
+        }
+        guard let (host, _) = drafts.first else { return .terminateNow }
+        host.makeKeyAndOrderFront(nil)
+        let allowed = MarkdownEditor.mayLeave(drafts.flatMap { $0.1 }, in: host) {
+            sender.terminate(nil)
+        }
+        return allowed ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         recentCopiedFiles.setEnabled(false)
         keyboardMonitor?.stopMonitoring()

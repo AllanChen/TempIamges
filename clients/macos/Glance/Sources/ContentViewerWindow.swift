@@ -8,14 +8,14 @@ import Highlightr
 /// - Webpages render in a WKWebView and are read-only.
 /// - .txt/.json/.xml open straight into an editable NSTextView with the
 ///   content pretty-printed (JSON / XML) where applicable.
-/// - .markdown defaults to a rendered WKWebView view; an "Edit" toggle
-///   swaps to the raw source in NSTextView.
+/// - Local Markdown supports inline editing in its rendered WKWebView.
 /// - For local files a Save button writes the buffer back to disk. Remote
 ///   files are editable in-memory but the Save button is disabled.
 ///
 /// Layout follows Figma `18 · Content Viewer / Markdown`: a 44 pt titlebar with
 /// a centred title and the action segments, the body, and a 32 pt status bar.
 final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelegate, WKNavigationDelegate {
+    let markdownEditor = MarkdownEditor()
     private let webView: WKWebView
     private let textView: NSTextView
     private let textScroll: NSScrollView
@@ -88,6 +88,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
             backing: .buffered,
             defer: false
         )
+        markdownEditor.onChange = { [weak self] in self?.refreshSaveButton() }
         webView.navigationDelegate = self
         webView.setValue(false, forKey: "drawsBackground")
         webView.underPageBackgroundColor = .clear
@@ -112,6 +113,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
 
     /// Loads a web page URL directly (read-only).
     func loadWebPage(_ url: URL) {
+        markdownEditor.reset()
         resetZoom()
         currentURL = url
         kind = .webpage
@@ -125,9 +127,9 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         resizeToDocumentSize()
     }
 
-    /// Loads a markdown file — rendered (read-only). No edit mode; the styled
-    /// view is what you see.
+    /// Remote Markdown remains read-only.
     func loadMarkdown(_ url: URL) {
+        markdownEditor.reset()
         resetZoom()
         currentURL = url
         kind = .markdown
@@ -143,6 +145,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     /// Loads a plain-text or code file directly into the editable text view.
     /// Save lights up once the content is modified.
     func loadText(_ url: URL) {
+        markdownEditor.reset()
         resetZoom()
         currentURL = url
         kind = .text
@@ -157,6 +160,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     /// Loads a PDF file in the WKWebView. macOS WebKit ships a native PDF
     /// renderer, so no extra dependencies needed. Read-only.
     func loadPDF(_ url: URL) {
+        markdownEditor.reset()
         resetZoom()
         currentURL = url
         kind = .pdf
@@ -348,7 +352,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     private func refreshSaveButton() {
         saveButton.isHidden = false
         let editable = (kind == .text) && (currentURL?.isFileURL ?? false)
-        saveButton.isEnabled = editable && isDirty
+        saveButton.isEnabled = kind == .markdown ? markdownEditor.canSave : editable && isDirty
     }
 
     private func showWebView() {
@@ -365,13 +369,16 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     // MARK: - Loading helpers
 
     private func renderMarkdownView(url: URL) {
-        Task.detached { [weak self] in
+        if url.isFileURL {
+            markdownEditor.open(url, in: webView) { [weak self] in self?.showWebView() }
+            return
+        }
+        Task { [weak self] in
             let raw = await Self.fetchTextContent(from: url)
+            guard let self, self.currentURL == url else { return }
             let html = Self.wrapMarkdownInHTML(raw, documentTop: ContentChrome.documentTop)
-            await MainActor.run {
-                self?.webView.loadHTMLString(html, baseURL: url)
-                self?.showWebView()
-            }
+            self.webView.loadHTMLString(html, baseURL: url)
+            self.showWebView()
         }
     }
 
@@ -443,6 +450,10 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
     }
 
     @objc private func saveTapped() {
+        if kind == .markdown {
+            markdownEditor.save(in: self)
+            return
+        }
         guard BillingCoordinator.shared.requireLocalTool("Save".localized, over: self) else { return }
         guard kind == .text, let url = currentURL, url.isFileURL else { return }
         let body = textView.string
@@ -524,6 +535,12 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         }
         let xmlData = doc.xmlData(options: [.nodePrettyPrint])
         return String(data: xmlData, encoding: .utf8)
+    }
+
+    override func close() {
+        guard MarkdownEditor.mayLeave([markdownEditor], in: self, retry: { [weak self] in self?.close() }) else { return }
+        markdownEditor.reset()
+        super.close()
     }
 
     override func cancelOperation(_ sender: Any?) {
@@ -876,7 +893,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
             acceptNode: function(n){
               const p = n.parentElement;
               if (!p) return NodeFilter.FILTER_REJECT;
-              if (p.closest('script, style, noscript')) return NodeFilter.FILTER_REJECT;
+              if (p.closest('script, style, noscript, #raw, textarea')) return NodeFilter.FILTER_REJECT;
               if (p.classList && p.classList.contains('tdfind')) return NodeFilter.FILTER_REJECT;
               return NodeFilter.FILTER_ACCEPT;
             }
@@ -1073,15 +1090,45 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
         """
     }
 
-    /// Wrap markdown source in an HTML host page that renders via marked.js
-    /// from a CDN (falls back to plain-text display when offline). The reading
+    /// The local editor uses a bundled parser. Read-only previews still use
+    /// marked.js with a plain-text fallback when offline. The reading
     /// column follows Figma `18 · Content Viewer / Markdown`; `documentTop`
     /// leaves room for the content windows' floating find card.
-    static func wrapMarkdownInHTML(_ markdown: String, documentTop: Int = 40) -> String {
+    static func wrapMarkdownInHTML(_ markdown: String, documentTop: Int = 40,
+                                   editor: (session: String, source: String, script: String)? = nil) -> String {
         let escaped = markdown
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
+
+        let body: String
+        if let editor {
+            body = """
+            <div id="rendered" data-session="\(editor.session)" data-source="\(editor.source)"></div>
+            <script>\(editor.script)</script>
+            """
+        } else {
+            body = """
+              <pre id="raw" style="display:none">\(escaped)</pre>
+              <div id="rendered"></div>
+              <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+              <script>
+                (function() {
+                  var raw = document.getElementById('raw').textContent;
+                  var target = document.getElementById('rendered');
+                  if (typeof marked === 'object' && typeof marked.parse === 'function') {
+                    target.innerHTML = marked.parse(raw);
+                  } else if (typeof marked === 'function') {
+                    target.innerHTML = marked(raw);
+                  } else {
+                    var pre = document.createElement('pre');
+                    pre.textContent = raw;
+                    target.appendChild(pre);
+                  }
+                })();
+              </script>
+            """
+        }
 
         return """
         <!DOCTYPE html>
@@ -1107,6 +1154,12 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
             }
             ::selection { background: var(--selection); }
             #rendered > :first-child { margin-top: 0; }
+            #rendered[data-session] { cursor: text; overflow-wrap: anywhere; }
+            #rendered > textarea {
+              display: block; width: 100%; padding: 0; border: 0; outline: none;
+              resize: none; overflow: hidden; font: inherit; background: transparent;
+              caret-color: var(--text1); white-space: pre-wrap; overflow-wrap: anywhere;
+            }
             h1, h2, h3, h4, h5, h6 { color: var(--text1); margin: 32px 0 12px; }
             h1 {
               font-family: var(--font-title);
@@ -1159,24 +1212,7 @@ final class ContentViewerWindow: NSWindow, NSTextFieldDelegate, NSTextViewDelega
           </style>
         </head>
         <body>
-          <pre id="raw" style="display:none">\(escaped)</pre>
-          <div id="rendered"></div>
-          <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
-          <script>
-            (function() {
-              var raw = document.getElementById('raw').textContent;
-              var target = document.getElementById('rendered');
-              if (typeof marked === 'object' && typeof marked.parse === 'function') {
-                target.innerHTML = marked.parse(raw);
-              } else if (typeof marked === 'function') {
-                target.innerHTML = marked(raw);
-              } else {
-                var pre = document.createElement('pre');
-                pre.textContent = raw;
-                target.appendChild(pre);
-              }
-            })();
-          </script>
+          \(body)
         </body>
         </html>
         """

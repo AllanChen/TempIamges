@@ -1142,3 +1142,9 @@
 "Show Live tips" = "Live のヒントを表示";
 "Version history" = "バージョン履歴";
 "Updated" = "更新済み";
+
+/* Markdown */
+"Save changes to “%@”?" = "「%@」への変更を保存しますか？";
+"Save changes to these files?" = "これらのファイルへの変更を保存しますか？";
+"Don’t Save" = "保存しない";
+"The file changed on disk. Your edits are still open." = "ディスク上のファイルが変更されました。編集中の内容はウインドウに残っています。";

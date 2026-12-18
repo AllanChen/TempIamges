@@ -42,6 +42,10 @@ targets:
       - path: Resources
         excludes:
           - WidgetDemos
+          - Markdown
+        buildPhase: resources
+      - path: Resources/Markdown
+        type: folder
         buildPhase: resources
       - path: Resources/WidgetDemos
         type: folder
@@ -87,6 +91,10 @@ targets:
       - path: Resources
         excludes:
           - WidgetDemos
+          - Markdown
+        buildPhase: resources
+      - path: Resources/Markdown
+        type: folder
         buildPhase: resources
       - path: Resources/WidgetDemos
         type: folder

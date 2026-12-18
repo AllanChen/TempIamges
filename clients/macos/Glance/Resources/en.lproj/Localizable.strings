@@ -1256,3 +1256,9 @@
 "Show Live tips" = "Show Live tips";
 "Version history" = "Version history";
 "Updated" = "Updated";
+
+/* Markdown */
+"Save changes to “%@”?" = "Save changes to “%@”?";
+"Save changes to these files?" = "Save changes to these files?";
+"Don’t Save" = "Don’t Save";
+"The file changed on disk. Your edits are still open." = "The file changed on disk. Your edits are still open.";

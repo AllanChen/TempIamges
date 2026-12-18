@@ -1142,3 +1142,9 @@
 "Show Live tips" = "Live-Tipps anzeigen";
 "Version history" = "Versionsverlauf";
 "Updated" = "Aktualisiert";
+
+/* Markdown */
+"Save changes to “%@”?" = "Änderungen an „%@“ sichern?";
+"Save changes to these files?" = "Änderungen an diesen Dateien sichern?";
+"Don’t Save" = "Nicht sichern";
+"The file changed on disk. Your edits are still open." = "Die Datei wurde auf dem Datenträger geändert. Deine Änderungen sind noch im Fenster geöffnet.";
