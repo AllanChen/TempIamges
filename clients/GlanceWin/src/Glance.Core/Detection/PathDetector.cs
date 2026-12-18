@@ -290,17 +290,19 @@ public sealed class PathDetector
         }
 
         // Windows ignores a trailing dot, so "build." at the end of a sentence would name the folder "build".
-        if (name.Length > 255 || name[^1] == '.' || name.Contains("..")
-            || name.IndexOfAny(['\\', '/', ':', '*', '?', '<', '>', '|', '"']) >= 0) return [];
+        var components = name.Split(['\\', '/']);
+        if (components[0] == "." && components.Length > 1) components = components[1..];
+        if (components.Any(part => part.Length is 0 or > 255 || part.EndsWith('.')) || name[^1] == '.' || name.Contains("..")
+            || name.IndexOfAny([':', '*', '?', '<', '>', '|', '"']) >= 0) return [];
 
         var nearby = new List<DetectedPath>();
         foreach (var directory in contextDirectories)
         {
-            var path = Path.Combine(directory, name);
+            var path = Path.Combine(directory, Path.Combine(components));
             if (_fs.FileExists(path)) nearby.Add(LocalKind(path));
             else if (_fs.DirectoryExists(path)) nearby.Add(new DetectedPath(DetectedKind.LocalFolder, TrimFolder(path)));
         }
-        if (nearby.Count > 0) return nearby;
+        if (nearby.Count > 0 || components.Length > 1) return nearby;
 
         var desktop = _fs.DesktopDirectory;
         if (desktop.Length == 0) return [];

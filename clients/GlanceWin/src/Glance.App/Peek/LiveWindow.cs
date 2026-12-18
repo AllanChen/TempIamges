@@ -19,7 +19,7 @@ namespace Glance.App.Peek;
 // No Windows Pro entitlement verifier yet. Keep the prototype out of retail builds.
 internal sealed class LiveWindow : Window
 {
-#if DEBUG
+#if DEBUG && GLANCE_LIVE_EXPERIMENT
     public static bool Enabled => ClientEnvironment.IsDevelopmentApp;
 #else
     public static bool Enabled => false;

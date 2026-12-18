@@ -41,6 +41,11 @@ internal sealed class PeekController
     private IntPtr _sourceWindow;
     /// <summary>Items already on screen for the active request (results arrive in steps, see <see cref="ProceedAsync"/>).</summary>
     private int _shownCount;
+    private readonly HashSet<int> _requested = [];
+    private readonly System.Diagnostics.Stopwatch _elapsed = new();
+    private (IntPtr Window, string Directory, long Time)? _lastOutput;
+    private void Mark(string stage) =>
+        Log.Info($"Peek timing request={_requestId} stage={stage} elapsedMs={_elapsed.ElapsedMilliseconds}");
 
     /// <summary>How long reading the source app's folders may hold up a Peek.</summary>
     private static readonly TimeSpan SourceFoldersTimeout = TimeSpan.FromMilliseconds(250);
@@ -57,6 +62,11 @@ internal sealed class PeekController
         _recent = recent;
         _home = home;
 
+        _window.NeedItem += index =>
+        {
+            if (index >= 0 && index < _window.Items.Count)
+                _ = LoadItemAsync(index, _window.Items[index], _requestId, _cts!.Token);
+        };
         _window.LiveRequested += info =>
         {
             if (!LiveWindow.Supports(info)) return;
@@ -165,6 +175,8 @@ internal sealed class PeekController
         Invalidate();
         var id = _requestId;
         var ct = _cts!.Token;
+        _elapsed.Restart();
+        _requested.Clear();
         _isLoading = true;
         _sourceApp = PlatformEnvironment.ForegroundAppName();
         // Peek never takes focus, so this is still the app the selection is in.
@@ -228,14 +240,23 @@ internal sealed class PeekController
     {
         _activeSelection = PeekPipeline.NormalizeSelection(text);
         _shownCount = 0;
+        Mark("selection");
         // Where the selection came from: the terminal's current folder, the folders of the
         // programs running in that window. Read off-thread, bounded, and empty when unknown.
         var context = await SourceDirectories.ReadAsync(_sourceWindow, text, _home, SourceFoldersTimeout);
         if (id != _requestId) return;
+        Mark("context");
+        string? preferred = null;
+        if (_lastOutput is { } last && last.Window == _sourceWindow && Environment.TickCount64 - last.Time < 300000 &&
+            (context.Count == 0 || context.Any(d => d.Equals(last.Directory, StringComparison.OrdinalIgnoreCase) ||
+                last.Directory.StartsWith(Path.TrimEndingDirectorySeparator(d) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))))
+            preferred = last.Directory;
+        else _lastOutput = null;
         // Detection checks the file system (network paths can be slow): keep it off the UI thread.
         var detection = await Task.Run(() => _pipeline.Detect(text, context), ct);
         if (id != _requestId) return;
 
+        Mark("detection");
         if (detection.IsEmpty)
         {
             ClosePeek();
@@ -271,7 +292,7 @@ internal sealed class PeekController
                 loading.Add(ShowMoreAsync(ToInfos(partial), id, ct));
             });
             items = await _pipeline.ResolveAsync(detection, ct, context, OnProgress,
-                LiveWindow.Enabled ? _settings.Current.LiveProject : null);
+                LiveWindow.Enabled ? _settings.Current.LiveProject : null, preferred);
             if (id != _requestId) return;
             if (items.Count == 0)
             {
@@ -281,6 +302,7 @@ internal sealed class PeekController
             }
         }
 
+        Mark("resolved");
         _history.Record(items.Select(i => i.Path));
         var infos = ToInfos(items);
         if (infos.Count == 0)
@@ -289,6 +311,11 @@ internal sealed class PeekController
             _toast.ShowMessage(L.T("No media to preview"));
             return;
         }
+
+        if (_sourceWindow != IntPtr.Zero && infos.Count == 1 && Path.IsPathFullyQualified(infos[0].Location) && infos[0].IsLocal &&
+            infos[0].Kind != MediaKind.Folder && text.Trim().Equals(infos[0].Location, StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(infos[0].Location) is { } directory)
+            _lastOutput = (_sourceWindow, directory, Environment.TickCount64);
 
         // Single document / web page: open straight away, like the macOS single-hit shortcut.
         if (infos.Count == 1 && infos[0].OpensInViewer)
@@ -325,14 +352,19 @@ internal sealed class PeekController
         else _window.AppendItems(infos);
         _shownCount = infos.Count;
 
-        var tasks = infos.Skip(first).Select(async (info, offset) =>
-        {
-            var media = await _loader.LoadAsync(info, maxPixelSide: 1200, ct);
-            if (id == _requestId) _window.UpdateItem(first + offset, media);
-        });
+        var count = infos.Count > 6 && infos.All(i => i.Kind == MediaKind.Image) ? 5 : Math.Min(6, infos.Count);
+        await Task.WhenAll(Enumerable.Range(0, count).Select(i => LoadItemAsync(i, infos[i], id, ct)));
+    }
+
+    private async Task LoadItemAsync(int index, MediaInfo info, ulong id, CancellationToken ct)
+    {
+        if (id != _requestId || !_requested.Add(index)) return;
         try
         {
-            await Task.WhenAll(tasks);
+            var media = await _loader.LoadAsync(info, maxPixelSide: 1200, ct);
+            if (id != _requestId) return;
+            _window.UpdateItem(index, media);
+            if (index == 0) Mark(media.Failed ? "loadFailed" : "firstTile");
         }
         catch (OperationCanceledException)
         {

@@ -23,6 +23,27 @@ public sealed class SelectionParityTests : IDisposable
     private static List<string> Tokens(string text) =>
         Detect(text, []).Where(h => h.IsUnresolved).Select(h => h.Value).ToList();
 
+    [Theory]
+    [InlineData("output folder/最新 result.png")]
+    [InlineData("./output folder/最新 result.png")]
+    [InlineData(@"output folder\最新 result.png")]
+    public void PeekExactRelative(string token)
+    {
+        var a = Path.Combine(_dir, "A");
+        var b = Path.Combine(_dir, "B");
+        var one = Path.Combine(a, "output folder", "最新 result.png");
+        var two = Path.Combine(b, "output folder", "最新 result.png");
+        Assert.Equal(one, Assert.Single(Detect(token, [one, two], a)).Value);
+        Assert.Equal(2, Detect(token, [one, two], a, b).Count);
+    }
+
+    [Fact]
+    public void PeekExactScript()
+    {
+        var script = Path.Combine(_dir, "03 burst.command");
+        Assert.Equal(script, Assert.Single(Detect("`03 burst.command`", [script], _dir)).Value);
+    }
+
     [Fact]
     public void ListingRowsKeepTheWholeName()
     {

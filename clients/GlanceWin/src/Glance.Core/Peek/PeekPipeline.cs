@@ -24,6 +24,10 @@ public sealed record PeekItem(DetectedPath Path, string? Hint);
 /// </summary>
 public sealed class PeekPipeline
 {
+    internal static bool IsWithin(string path, string folder) =>
+        path.StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar,
+            StringComparison.OrdinalIgnoreCase);
+
     public const int MaxItems = 24;
 
     private readonly PathDetector _detector;
@@ -74,6 +78,12 @@ public sealed class PeekPipeline
         }
 
         var resolved = hits.Where(h => h.IsResolved).ToList();
+        if (resolved.Count > 1)
+        {
+            hints ??= new(StringComparer.OrdinalIgnoreCase);
+            foreach (var hit in resolved.Where(h => Path.IsPathFullyQualified(h.Value)))
+                hints[hit.Value] = DisambiguationHint(hit.Value, _home);
+        }
         var tokens = hits.Where(h => h.IsUnresolved).Select(h => h.Value).Distinct(StringComparer.Ordinal).ToList();
         Log.Info($"PeekPipeline: {resolved.Count} resolved + {tokens.Count} unresolved");
         return new PeekDetection(resolved, tokens, hints);
@@ -91,14 +101,14 @@ public sealed class PeekPipeline
     /// </summary>
     /// <param name="onProgress">Called (on any thread) with the items so far, before the last search finishes.</param>
     public async Task<IReadOnlyList<PeekItem>> ResolveAsync(PeekDetection detection, CancellationToken cancellationToken,
-        IReadOnlyList<string>? contextDirectories = null, Action<IReadOnlyList<PeekItem>>? onProgress = null, string? project = null)
+        IReadOnlyList<string>? contextDirectories = null, Action<IReadOnlyList<PeekItem>>? onProgress = null, string? project = null, string? preferredDirectory = null)
     {
         var items = detection.Resolved.Select(p => new PeekItem(p, detection.HintFor(p))).ToList();
         if (!detection.NeedsSearch) return items;
 
         var tokens = detection.UnresolvedTokens;
         var searches = tokens
-            .Select(t => _resolver.ResolveSelectionAsync(t, cancellationToken, contextDirectories))
+            .Select(t => _resolver.ResolveSelectionAsync(t, cancellationToken, contextDirectories, preferredDirectory))
             .ToList();
         var results = new IReadOnlyList<FileMatch>?[tokens.Count];
         var cursors = new int[tokens.Count];
@@ -136,9 +146,12 @@ public sealed class PeekPipeline
             foreach (var i in finished)
             {
                 var matches = (await searches[i]).Matches;
-                results[i] = string.IsNullOrEmpty(project) ? matches : matches.OrderByDescending(m =>
+                results[i] = matches.OrderByDescending(m => !string.IsNullOrEmpty(project) &&
                     m.Path.StartsWith(Path.TrimEndingDirectorySeparator(project) + Path.DirectorySeparatorChar,
-                        StringComparison.OrdinalIgnoreCase)).ToArray();
+                        StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(m => contextDirectories?.Any(d => IsWithin(m.Path, d)) == true)
+                    .ThenByDescending(m => preferredDirectory != null && IsWithin(m.Path, preferredDirectory))
+                    .ToArray(); // Preserve resolver recency and modification-time ordering within each group.
             }
             pending.RemoveAll(finished.Contains);
 

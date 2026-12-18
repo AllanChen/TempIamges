@@ -157,12 +157,12 @@ public sealed class FileNameResolver
     /// are walked for an exact name before the shorter term's file is shown.
     /// </summary>
     public async Task<(string Term, IReadOnlyList<FileMatch> Matches)> ResolveSelectionAsync(string token,
-        CancellationToken cancellationToken = default, IReadOnlyList<string>? contextDirectories = null)
+        CancellationToken cancellationToken = default, IReadOnlyList<string>? contextDirectories = null, string? preferredDirectory = null)
     {
         var terms = SearchTerms(token);
         // Only the name as selected may be remembered: the other terms are guesses.
         var requests = terms.Select((term, i) => Prepare(term, 24, contextDirectories, cacheable: i == 0)).ToList();
-        var known = await Task.WhenAll(requests.Select(r => KnownMatchesAsync(r, cancellationToken)));
+        var known = await Task.WhenAll(requests.Select((r, i) => KnownMatchesAsync(r, cancellationToken, i == 0 ? preferredDirectory : null)));
         for (var i = 0; i < terms.Count; i++)
         {
             if (known[i].Final is null && known[i].Recent.Count == 0) continue;
@@ -249,7 +249,7 @@ public sealed class FileNameResolver
     /// </summary>
     /// <remarks><c>CatalogAnswered</c>: a catalog was asked and could answer, so a miss means the name doesn't exist.</remarks>
     private async Task<(IReadOnlyList<FileMatch>? Final, IReadOnlyList<FileMatch> Recent, bool CatalogAnswered)> KnownMatchesAsync(
-        Request? request, CancellationToken cancellationToken)
+        Request? request, CancellationToken cancellationToken, string? preferredDirectory = null)
     {
         if (request is null) return ([], [], true);
 
@@ -264,16 +264,29 @@ public sealed class FileNameResolver
             }
         }
 
-        if (request.Cacheable && _cache.Lookup(request.Normalized) is { } cached)
+        // Neither a cached relative path nor the previous output folder proves uniqueness.
+        var hints = await Task.Run(() =>
         {
-            Log.Info($"FileNameResolver: cache hit for '{Log.Redact(request.Token)}'");
-            return ([new FileMatch(cached, null, IsUnder(cached, _env.Home))], [], true);
-        }
+            var matches = new List<FileMatch>();
+            if (preferredDirectory is not null)
+            {
+                var roots = new List<string> { preferredDirectory };
+                if (Path.GetDirectoryName(preferredDirectory) is { } parent && parent != Path.GetPathRoot(parent))
+                    roots.Add(parent);
+                matches.AddRange(DirectMatches(roots, request.Normalized, request.Limit));
+            }
+            if (request.Cacheable && _cache.Lookup(request.Normalized) is { } cached &&
+                cached.EndsWith(request.Suffix!, StringComparison.OrdinalIgnoreCase))
+                matches.Add(new FileMatch(cached, null, IsUnder(cached, _env.Home)));
+            return matches;
+        }, cancellationToken);
 
         // Where the user has been working is the likeliest place: a handful of direct checks.
         IReadOnlyList<FileMatch> recent = _recent is null
             ? []
             : await Task.Run(() => DirectMatches(_recent.SearchFolders(_env.Home), request.Normalized, request.Limit), cancellationToken);
+
+        recent = hints.Concat(recent).DistinctBy(m => m.Path, StringComparer.OrdinalIgnoreCase).ToList();
 
         // Every file with this name, from a catalog: nothing to walk and nothing left to wait for.
         // A very common name can have more files than the catalog returns, so the recent hits are added.

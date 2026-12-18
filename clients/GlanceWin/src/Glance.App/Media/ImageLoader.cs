@@ -34,7 +34,7 @@ internal sealed class ImageLoader
         {
             return info.Kind switch
             {
-                MediaKind.Image => info.IsLocal ? await LoadLocalImage(info, maxPixelSide) : await LoadRemoteImage(info, maxPixelSide, ct),
+                MediaKind.Image => info.IsLocal ? await LoadLocalImage(info, maxPixelSide, ct) : await LoadRemoteImage(info, maxPixelSide, ct),
                 MediaKind.Video => await LoadVideo(info),
                 MediaKind.WebPage => new LoadedMedia(info, null, true, null),
                 _ => await LoadFileIcon(info),
@@ -55,14 +55,47 @@ internal sealed class ImageLoader
         }
     }
 
-    private static async Task<LoadedMedia> LoadLocalImage(MediaInfo info, int maxSide)
+    // Compare handles, not just timestamps: an editor may replace the path with an
+    // equally sized file and preserve its modification time while WIC is decoding.
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct FileMetadata
     {
-        var size = TryFileSize(info.Location);
-        var decoded = await Task.Run(() =>
+        public uint Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh, WriteLow, WriteHigh;
+        public uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+    }
+
+    private static (uint, uint, uint, uint, uint, uint, uint) Revision(Microsoft.Win32.SafeHandles.SafeFileHandle file)
+    {
+        if (!GetFileInformationByHandle(file, out var m)) throw new IOException("Cannot read file metadata");
+        return (m.Volume, m.IndexHigh, m.IndexLow, m.SizeHigh, m.SizeLow, m.WriteHigh, m.WriteLow);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,
+        out FileMetadata metadata);
+
+    private static async Task<LoadedMedia> LoadLocalImage(MediaInfo info, int maxSide, CancellationToken ct)
+    {
+        var (decoded, size) = await Task.Run(async () =>
         {
-            using var stream = new FileStream(info.Location, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            return TryDecode(stream, maxSide);
-        });
+            for (var attempt = 0; ; attempt++)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    const FileShare share = FileShare.ReadWrite | FileShare.Delete;
+                    using var stream = new FileStream(info.Location, FileMode.Open, FileAccess.Read, share);
+                    var before = Revision(stream.SafeFileHandle);
+                    var image = TryDecode(stream, maxSide);
+                    using var current = File.OpenHandle(info.Location, FileMode.Open, FileAccess.Read, share);
+                    if (before == Revision(current) && (image != null || attempt >= 2))
+                        return (image, stream.Length);
+                    if (attempt >= 2) throw new IOException("File changed during preview");
+                }
+                catch (IOException) when (attempt < 2) { }
+                await Task.Delay(40, ct);
+            }
+        }, ct);
         if (decoded is { } d)
             return new LoadedMedia(info with { PixelWidth = d.Width, PixelHeight = d.Height, FileSize = size }, d.Image, false, null);
 

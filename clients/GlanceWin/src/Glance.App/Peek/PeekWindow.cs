@@ -293,6 +293,7 @@ internal sealed class PeekWindow : FloatingWindow
 
     // ---- split view --------------------------------------------------------------------------------
 
+    public event Action<int>? NeedItem;
     private int _selected;
     private Action<int>? _selectSplit;
 
@@ -323,6 +324,16 @@ internal sealed class PeekWindow : FloatingWindow
             },
         };
 
+        var scroll = (ScrollViewer)sidebar.Child;
+        scroll.ScrollChanged += (_, e) =>
+        {
+            if (!scroll.IsVisible || e.ViewportHeight <= 0) return;
+            var stride = SidebarRowHeight + 2;
+            var first = Math.Max(0, (int)(e.VerticalOffset / stride) - 1);
+            var end = Math.Min(rows.Count, (int)Math.Ceiling((e.VerticalOffset + e.ViewportHeight) / stride) + 1);
+            for (var i = first; i < end; i++) NeedItem?.Invoke(i);
+        };
+
         var detail = new Grid();
         detail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(HeaderHeight) });
         detail.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -336,6 +347,7 @@ internal sealed class PeekWindow : FloatingWindow
         _selectSplit = index =>
         {
             _selected = index;
+            NeedItem?.Invoke(index);
             for (var i = 0; i < rows.Count; i++) SetRowSelected(rows[i], i == index);
             rows[index].BringIntoView();
 
@@ -395,6 +407,7 @@ internal sealed class PeekWindow : FloatingWindow
         Ui.RoundClip(thumb, 4);
 
         var name = Ui.Text(info.FileName, "LabelText");
+        name.ToolTip = info.Location;
         var meta = Ui.Text(SidebarMeta(info), "CaptionText");
         var text = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0) };
         text.Children.Add(name);
@@ -601,6 +614,7 @@ internal sealed class PeekWindow : FloatingWindow
 
     private static string SidebarMeta(MediaInfo info)
     {
+        if (!string.IsNullOrEmpty(info.DisambiguationHint)) return info.DisambiguationHint;
         var parts = new List<string>();
         if (info.PixelWidth is > 0 && info.PixelHeight is > 0) parts.Add($"{info.PixelWidth} × {info.PixelHeight}");
         if (info.FileSize is { } bytes) parts.Add(Ui.FormatBytes(bytes));
