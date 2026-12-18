@@ -23,6 +23,26 @@ struct SelectionFileContextTests {
         precondition(readmes(in: [remote]) == [other])
         precondition(Set(readmes(in: [remote, marketing])) == Set([other, expected]))
         precondition(detector.detectAll("README.md").first?.unresolvedToken == "README.md")
+        let a = marketing.appendingPathComponent("output/images/cover.png")
+        let b = remote.appendingPathComponent("output/images/cover.png")
+        let c = remote.appendingPathComponent("other/cover.png")
+        let unique = remote.appendingPathComponent("notes.md")
+        let labels = PeekResultLabels.folders(for: [a, b, c, unique, a, expected, other])
+        precondition(labels[a] == "marketing/output/images")
+        precondition(labels[b] == "ppremote/output/images")
+        precondition(labels[c] == "other" && labels[unique] == nil)
+        precondition(labels[expected] == "marketing" && labels[other] == "ppremote")
+        precondition(PeekResultLabels.folders(for: [a, a]).isEmpty)
+        for count in 1...24 {
+            for index in 0..<count {
+                for down in [true, false] {
+                    let next = PeekResultLabels.adjacentRow(index, count: count, down: down)
+                    precondition((0..<count).contains(next))
+                    let row = min(max(0, index / 3 + (down ? 1 : -1)), (count - 1) / 3)
+                    precondition(next == min(count - 1, 3 * row + index % 3))
+                }
+            }
+        }
         // A spaced script name must never degrade into an extensionless
         // "burst" search, even when a terminal provides no directory.
         let script = "03 burst.command"
@@ -37,6 +57,37 @@ struct SelectionFileContextTests {
                 fatalError("Expected a single script text preview for " + selection)
             }
         }
+        for folder in [remote, marketing] {
+            let file = folder.appendingPathComponent("output folder/最新 result.png")
+            try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        let relative = "output folder/最新 result.png"
+        let current = marketing.appendingPathComponent(relative)
+        let output = current.deletingLastPathComponent()
+        for token in [relative, "./" + relative, "`" + relative + "`"] {
+            precondition(detector.detectAll(token, contextDirectories: [marketing]).compactMap(\.url) == [current])
+        }
+        precondition(detector.detectAll(relative, contextDirectories: [marketing, remote]).count == 2)
+        precondition(PeekResultLabels.preferred(current, directory: output, token: relative))
+        precondition(PeekResultLabels.preferred(current, directory: output, token: current.lastPathComponent))
+        precondition(!PeekResultLabels.preferred(remote.appendingPathComponent(relative), directory: output, token: relative))
+        precondition(!PeekResultLabels.preferred(current, directory: nil, token: relative))
+        for count in 1...100 {
+            for focus in 0..<count {
+                let indices = PeekResultLabels.visibleIndices(focused: focus, count: count)
+                precondition(indices.first == focus && indices.count <= 6)
+                precondition(Set(indices) == Set((0..<count).filter { $0 / 6 == focus / 6 }))
+            }
+        }
+        var samples: [Double] = []
+        for _ in 0..<100 {
+            let start = ProcessInfo.processInfo.systemUptime
+            let result = detector.detectAll(relative, contextDirectories: [marketing])
+            samples.append((ProcessInfo.processInfo.systemUptime - start) * 1000)
+            precondition(result.compactMap(\.url) == [current])
+        }
+        print("100 local detector calls, p95 ms", samples.sorted()[94])
         let preceding = "loker@host ppremote % ls\nREADME.md\nloker@host marketing % ls\n"
         let hint = ShellDirectories.promptDirectory(in: preceding)
         precondition(hint == "marketing")

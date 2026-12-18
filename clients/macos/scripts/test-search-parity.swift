@@ -45,9 +45,9 @@ final class FilenameCache {
             try Data().write(to: url)
             return url
         }
-        func search(_ token: String, in context: [URL] = []) async -> [URL] {
+        func search(_ token: String, in context: [URL] = [], preferred: URL? = nil) async -> [URL] {
             await withCheckedContinuation { reply in
-                resolver.resolveSelection(token: token, contextDirectories: context, isCurrent: { true }) { _, matches in
+                resolver.resolveSelection(token: token, contextDirectories: context, preferredDirectory: preferred, isCurrent: { true }) { _, matches in
                     reply.resume(returning: matches.map(\.url))
                 }
             }
@@ -119,6 +119,9 @@ final class FilenameCache {
         let first = try file("Project/docs/notes.md")
         let other = try file("Other/notes.md")
         check(await search("please open notes.md", in: [first.deletingLastPathComponent()]) == [first], "source directory and shorter term")
+        check(await search("notes.md", in: [other.deletingLastPathComponent()], preferred: first.deletingLastPathComponent()) == [other], "current folder wins over session")
+        let remembered = await search("notes.md", preferred: first.deletingLastPathComponent())
+        check(remembered.contains(first) && remembered.contains(other), "session preserves namesakes")
         let longer = try file("Project/docs/Read notes.md")
         check(await search("Read notes.md", in: [first.deletingLastPathComponent()]) == [longer], "full filename priority")
         resolver.recordOpenedFile(other)

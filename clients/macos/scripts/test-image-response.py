@@ -8,7 +8,7 @@ import tempfile
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "Glance/Sources/ImageLoader.swift").read_text()
-helper = source[source.index("enum RemoteImageResponse {"):source.index("/// Persistent cache shared")]
+helper = source[source.index("enum RemoteImageResponse {"):source.index("enum PastedImageDownloader {")]
 dialog_source = (root / "Glance/Sources/Inspect/ImageCompressionDialog.swift").read_text()
 resize_plan = dialog_source[dialog_source.index("enum ImageResizePlan {"):dialog_source.index("enum CompressionSizeEstimate {")]
 tests = r'''

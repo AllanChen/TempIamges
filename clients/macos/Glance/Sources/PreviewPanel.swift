@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 
 class PreviewPanel: NSPanel {
+    var onDocumentReady: (() -> Void)?
     var onInspectImages: (([MediaInfo], [LoadedMedia?], Int) -> Void)?
     var onInspectVideos: (([MediaInfo], Int) -> Void)?
     var onDismiss: (() -> Void)?
@@ -741,6 +742,12 @@ class PreviewPanel: NSPanel {
             editor.save(in: self)
             return true
         }
+        if event.keyCode == 48, flags == .control || flags == [.control, .shift],
+           currentMode == .fileTabs, currentInfos.count > 1, let tabs = fileTabs {
+            let step = flags.contains(.shift) ? -1 : 1
+            tabs.onSelect?((selectedIndex + step + currentInfos.count) % currentInfos.count)
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
 
@@ -844,7 +851,13 @@ class PreviewPanel: NSPanel {
             document.autoresizingMask = [.width, .height]
             container.addSubview(document)
             selectedDocumentView = document
-            if draft == nil { document.load(info: info) }
+            if draft == nil {
+                let notify = onDocumentReady
+                document.load(info: info) { [weak self, weak document] in
+                    guard let self, let document, self.selectedDocumentView === document else { return }
+                    notify?()
+                }
+            }
 
         default:
             let tile = MediaTileView(info: info, style: .singleCard, frame: container.bounds)
@@ -1426,6 +1439,9 @@ private final class FileTabsBar: NSView {
             stripView.addSubview(button)
             buttons.append(button)
         }
+        // A later batch can turn an existing tab into a namesake.
+        let folders = PeekResultLabels.folders(for: buttons.map(\.url))
+        for button in buttons { button.updateFolder(folders[button.url]) }
         needsLayout = true
     }
 
@@ -1507,6 +1523,7 @@ private final class FileTabStrip: NSView {
 
 private final class FileTabButton: NSButton {
     var fileIcon: NSImage { didSet { needsDisplay = true } }
+    let url: URL
     private let filename: String
     private var selected = false
     override var isFlipped: Bool { false }
@@ -1514,6 +1531,7 @@ private final class FileTabButton: NSButton {
     private static let quiet = PanelStyle.themed(PanelStyle.hex(0xB0AAA0), PanelStyle.hex(0x69645B))
 
     init(info: MediaInfo) {
+        url = info.url
         filename = info.filename.isEmpty ? (info.url.host ?? info.url.absoluteString) : info.filename
         fileIcon = FileTypeIcon.tabImage(for: info)
         super.init(frame: .zero)
@@ -1525,6 +1543,14 @@ private final class FileTabButton: NSButton {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func updateFolder(_ folder: String?) {
+        let label = folder.map { "\($0)/\(filename)" } ?? filename
+        guard title != label else { return }
+        title = label
+        setAccessibilityLabel(label)
+        needsDisplay = true
+    }
 
     func setSelected(_ selected: Bool) {
         self.selected = selected
@@ -1560,7 +1586,7 @@ private final class FileTabButton: NSButton {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byTruncatingMiddle
         paragraph.alignment = stacked ? .center : .left
-        (filename as NSString).draw(in: titleRect,
+        (title as NSString).draw(in: titleRect,
                                     withAttributes: [.font: PanelStyle.inspectFont(ofSize: 9 + 3 * room, weight: selected ? .semibold : .regular),
                                                      .foregroundColor: selected ? Self.ink : Self.quiet,
                                                      .paragraphStyle: paragraph])

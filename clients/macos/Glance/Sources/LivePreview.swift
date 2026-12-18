@@ -61,14 +61,16 @@ private enum LiveContent {
 
 @MainActor
 final class LivePreview: NSObject, NSWindowDelegate, WKNavigationDelegate {
+    // Keep the experiment dormant without deleting existing snapshots or preferences.
+    nonisolated static let enabled = false
     private static var windows = [URL: LivePreview]()
     nonisolated(unsafe) static var compare: (([URL]) -> Void)?
     nonisolated static var project: URL? {
-        guard BillingManager.shared.localToolsAllowed else { return nil }
+        guard enabled, BillingManager.shared.localToolsAllowed else { return nil }
         return UserDefaults.standard.url(forKey: "live.project")
     }
     static func supports(_ url: URL?) -> Bool {
-        guard let url, url.isFileURL else { return false }
+        guard enabled, let url, url.isFileURL else { return false }
         return ["png","jpg","jpeg","webp","svg","md","markdown","htm","html","json","csv","pdf","mp4"].contains(url.pathExtension.lowercased())
     }
     private static var recent: [URL: [(Date, String)]] = [:]

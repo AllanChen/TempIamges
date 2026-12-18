@@ -190,7 +190,7 @@ final class WidgetTaskManager {
             let provisional = beginProvisional(widget: widget, command: command, media: media, input: input)
             BillingCoordinator.shared.confirmWidgetTask(widget: widget, command: command,
                 mediaURLs: input?.mediaURLs ?? [media.url], over: parent ?? NSApp.keyWindow,
-                liveCompare: media.url.isFileURL && media.url.standardizedFileURL.path.hasPrefix(LiveArchive.root.path + "/"),
+                liveCompare: LivePreview.enabled && media.url.isFileURL && media.url.standardizedFileURL.path.hasPrefix(LiveArchive.root.path + "/"),
                 onNeedsAttention: { [weak self] in
                     // The user has to act (top up, fix an error): the running state would be misleading.
                     self?.discardProvisional(provisional)

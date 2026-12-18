@@ -64,7 +64,7 @@ final class FileNameResolver {
         return terms
     }
 
-    func resolveSelection(token: String, contextDirectories: [URL],
+    func resolveSelection(token: String, contextDirectories: [URL], preferredDirectory: URL? = nil,
                           isCurrent: @escaping () -> Bool,
                           completion: @escaping (String, [Match]) -> Void) {
         let terms = Self.searchTerms(for: token)
@@ -72,7 +72,7 @@ final class FileNameResolver {
         let deadline = Date().addingTimeInterval(1.5)
         DispatchQueue.global(qos: .userInitiated).async {
             let names = terms.map { SearchName(token: self.normalizeToken($0)) }
-            let (index, matches) = self.search(names, context: contextDirectories, deadline: deadline)
+            let (index, matches) = self.search(names, context: contextDirectories, preferred: preferredDirectory, deadline: deadline)
             Logger.info("FileNameResolver: \(matches.count) matches for \(Logger.redact(terms[index]))")
             DispatchQueue.main.async { completion(terms[index], isCurrent() ? matches : []) }
         }
@@ -197,9 +197,10 @@ final class FileNameResolver {
         return orderedUnique(roots)
     }
 
-    private func search(_ names: [SearchName], context: [URL], deadline: Date) -> (Int, [Match]) {
+    private func search(_ names: [SearchName], context: [URL], preferred: URL?, deadline: Date) -> (Int, [Match]) {
         let results = Results(count: names.count, until: deadline)
         let recent = recentRoots()
+        var sessionHits: [Match] = []
         var contextFallbacks: [Int: [Match]] = [:]
         for (i, name) in names.enumerated() {
             guard !name.token.isEmpty else { continue }
@@ -210,8 +211,22 @@ final class FileNameResolver {
                 contextFallbacks[i] = hits
                 for hit in hits { results.add(hit, index: i, quality: .exact) }
             }
-            if i == 0, name.relative, let cached = FilenameCache.shared.lookup(token: name.token), let hit = makeMatch(url: cached) {
-                return (i, [hit])
+            // A previous window hit is a hint only. Keep searching for namesakes.
+            if i == 0, let preferred {
+                for root in [preferred, preferred.deletingLastPathComponent()] {
+                    let url = root.appendingPathComponent(name.token).standardizedFileURL
+                    if PeekResultLabels.preferred(url, directory: preferred, token: name.token),
+                       let hit = makeMatch(url: url) {
+                        sessionHits.append(hit)
+                        results.add(hit, index: i, quality: .exact)
+                    }
+                }
+            }
+            if i == 0, name.relative, preferred == nil, context.isEmpty, let cached = FilenameCache.shared.lookup(token: name.token), let hit = makeMatch(url: cached) {
+                // An old relative path is not unique across projects.
+                if matchesSuffix(hit.url.path, token: name.token, inferred: false) {
+                    results.add(hit, index: i, quality: .exact)
+                }
             }
         }
         let volumes = searchVolumes()
@@ -248,7 +263,7 @@ final class FileNameResolver {
             }
             if !known.isEmpty {
                 let nearby = recent.compactMap { makeMatch(url: $0.appendingPathComponent(name.token)) }
-                if i == 0 { return (i, deduplicateAndSort(matches: known + nearby, limit: 24, recent: recent)) }
+                if i == 0 { return (i, deduplicateAndSort(matches: sessionHits + known + nearby, limit: 24, recent: recent)) }
                 for hit in known + nearby { results.add(hit, index: i, quality: .exact) }
             }
         }

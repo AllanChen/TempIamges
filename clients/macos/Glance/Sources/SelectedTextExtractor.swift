@@ -8,6 +8,8 @@ struct SelectionResult {
     /// The source window's folder, or plausible shell directories if the
     /// window supplies none. Multiple shell candidates have equal authority.
     var contextDirectories: [URL] = []
+    var sourceWindow: AXUIElement?
+
 }
 
 /// Working directories of the user's interactive shells, read from the process
@@ -168,7 +170,8 @@ class SelectedTextExtractor {
                 if let pid {
                     let app = AXUIElementCreateApplication(pid)
                     AXUIElementSetMessagingTimeout(app, 0.15)
-                    selection.contextDirectories = self.readContextDirectory(element: app).map { [$0] }
+                    selection.sourceWindow = self.sourceWindow(element: app)
+                    selection.contextDirectories = selection.sourceWindow.flatMap(self.readContextDirectory).map { [$0] }
                         ?? ShellDirectories.candidates(sourcePID: pid)
                 }
                 let clipboardResult = selection
@@ -252,11 +255,12 @@ class SelectedTextExtractor {
 
         let bounds = readSelectionBounds(element: element)
         var sourcePID: pid_t = 0
-        let window = readContextDirectory(element: element)
+        let source = sourceWindow(element: element)
+        let window = source.flatMap(readContextDirectory)
         let pid = AXUIElementGetPid(element, &sourcePID) == .success ? sourcePID : fromPID
         let contexts = window.map { [$0] } ?? ShellDirectories.candidates(sourcePID: pid, prompt: promptDirectory(element: element, selected: text))
         Logger.info("SelectedTextExtractor: AX selection context=\(window == nil ? "shell" : "window") (\(contexts.count) directories)")
-        return SelectionResult(text: trimmed, bounds: bounds, contextDirectories: contexts)
+        return SelectionResult(text: trimmed, bounds: bounds, contextDirectories: contexts, sourceWindow: source)
     }
 
     private func promptDirectory(element: AXUIElement, selected: String) -> String? {
@@ -280,7 +284,7 @@ class SelectedTextExtractor {
     }
 
     /// The selection's window `AXDocument` as a folder. Runs on the AX read queue.
-    private func readContextDirectory(element: AXUIElement) -> URL? {
+    private func sourceWindow(element: AXUIElement) -> AXUIElement? {
         var window: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXWindowAttribute as CFString, &window) != .success {
             var pid: pid_t = 0
@@ -290,8 +294,12 @@ class SelectedTextExtractor {
             else { return nil }
         }
         guard let window, CFGetTypeID(window) == AXUIElementGetTypeID() else { return nil }
+        return (window as! AXUIElement)
+    }
+
+    private func readContextDirectory(_ window: AXUIElement) -> URL? {
         var document: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window as! AXUIElement, kAXDocumentAttribute as CFString,
+        guard AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString,
                                             &document) == .success else { return nil }
         let url: URL?
         if let raw = document as? String {

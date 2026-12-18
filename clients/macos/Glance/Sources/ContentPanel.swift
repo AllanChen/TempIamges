@@ -174,13 +174,13 @@ final class ContentPanel: NSWindow {
         isVisible && event.keyCode == 53
     }
 
-    func load(info: MediaInfo) {
-        guard mayLeave({ $0.load(info: info) }) else { return }
+    func load(info: MediaInfo, onReady: (() -> Void)? = nil) {
+        guard mayLeave({ $0.load(info: info, onReady: onReady) }) else { return }
         if info.kind != .image && info.kind != .video {
             hasBeenManuallyMoved = true
             setFrame(ScreenManager.shared.contentFrame(for: Self.windowSize(for: info.kind)), display: true)
         }
-        fileView.load(info: info)
+        fileView.load(info: info, onReady: onReady)
     }
 }
 
@@ -561,7 +561,11 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
         }
     }
 
-    func load(info: MediaInfo) {
+    private var readyHandler: (() -> Void)?
+    private var loadRevision = 0
+    func load(info: MediaInfo, onReady: (() -> Void)? = nil) {
+        loadRevision &+= 1
+        readyHandler = onReady
         markdownEditor.reset()
         isDirty = false
         currentMediaInfo = info
@@ -660,12 +664,16 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     }
 
     private func hideLoading() {
+        let notify = readyHandler
+        readyHandler = nil
+        notify?()
         loadingOverlay?.isHidden = true
         loadingIndicator?.setLoading(false)
         loadFailedView?.isHidden = true
     }
 
     private func showLoadFailed() {
+        readyHandler = nil
         loadingOverlay?.isHidden = false
         loadingIndicator?.setLoading(false)
         loadFailedView?.isHidden = false
@@ -696,10 +704,11 @@ final class FileContentView: NSView, NSTextFieldDelegate, NSTextViewDelegate, WK
     private func loadEditableText(url: URL) {
         isDirty = false
         refreshSaveButton()
+        let revision = loadRevision
         Task.detached { [weak self] in
             let raw = await ContentViewerWindow.fetchTextContent(from: url)
             await MainActor.run {
-                guard let self, self.currentURL == url else { return }
+                guard let self, self.loadRevision == revision, self.currentURL == url else { return }
                 (self.textView.textStorage as? CodeAttributedString)?.language = ContentViewerWindow.hljsLanguage(for: url)
                 self.textView.string = raw
                 self.isDirty = false

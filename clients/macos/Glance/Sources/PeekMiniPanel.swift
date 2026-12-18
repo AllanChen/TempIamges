@@ -91,6 +91,7 @@ final class PeekMiniPanel: NSPanel {
     private var failed: Set<Int> = []
     private var awaitingSearchResults = false
     private var reportedLoad = false
+    private var requested = Set<Int>()
     private var focused = 0
     private var generation = 0
     private var videoCodecs: [URL: String] = [:]
@@ -181,31 +182,37 @@ final class PeekMiniPanel: NSPanel {
         present()
     }
 
+    private var resultFolders: [URL: String] = [:]
+
     func appendSearchResults(paths: [DetectedPath], infos: [MediaInfo]) {
         guard case .media = content, paths.count == infos.count, !infos.isEmpty else { return }
         let token = generation
         let start = self.infos.count
         self.paths += paths
         self.infos += infos
+        resultFolders = PeekResultLabels.folders(for: self.infos.map(\.url))
         loaded += Array(repeating: nil, count: infos.count)
         if start == 1, self.infos.count > 1 {
             stopPlayer()
             if case .video(let url, _, _) = loaded[0] { loadVideoThumbnail(url, token: token) }
         }
         render()
-        loader.loadMedia(from: paths, onProgress: { [weak self] offset, media in
+    }
+
+    private func loadVisiblePage() {
+        let token = generation
+        let indices = PeekResultLabels.visibleIndices(focused: focused, count: paths.count)
+            .filter { requested.insert($0).inserted }
+        guard !indices.isEmpty else { return }
+        loader.loadMedia(from: indices.map { paths[$0] }, onProgress: { [weak self] offset, media in
             guard let self, token == self.generation else { return }
-            let index = start + offset
+            let index = indices[offset]
             if let media {
                 self.loaded[index] = media
                 if index == self.focused { LivePreview.notePeek(media.info.url) { [weak self] in self?.render() } }
                 if case .video(let url, _, _) = media {
                     self.probeCodec(url, token: token)
                     if self.infos.count > 1 { self.loadVideoThumbnail(url, token: token) }
-                }
-                if !self.reportedLoad {
-                    self.reportedLoad = true
-                    self.onLoadFinished?(true, self.paths)
                 }
             } else {
                 self.failed.insert(index)
@@ -275,6 +282,8 @@ final class PeekMiniPanel: NSPanel {
         stopPlayer()
         paths = []
         infos = []
+        resultFolders = [:]
+        requested.removeAll()
         loaded = []
         failed = []
         videoThumbnails = [:]
@@ -293,6 +302,9 @@ final class PeekMiniPanel: NSPanel {
         case 53: dismiss()
         case 36, 76: primaryAction()
         case 49 where isSingleVideo: togglePlayback()
+        case 125 where flags.isEmpty && infos.count > 1, 126 where flags.isEmpty && infos.count > 1:
+            let next = PeekResultLabels.adjacentRow(focused, count: infos.count, down: event.keyCode == 125)
+            if next != focused { focused = next; render() }
         case 123 where infos.count > 1: moveFocus(-1)
         case 124 where infos.count > 1: moveFocus(1)
         case 8 where flags == .command: copyFocused()
@@ -379,6 +391,9 @@ final class PeekMiniPanel: NSPanel {
     // MARK: - Layout
 
     private func render() {
+        if case .media = content {
+            loadVisiblePage()
+        }
         card.subviews.forEach { $0.removeFromSuperview() }
         scrubFill = nil
         copyButton = nil
@@ -388,7 +403,8 @@ final class PeekMiniPanel: NSPanel {
         switch content {
         case .idle: return
         case .loading(let name, let meta):
-            card.addSubview(stateBox(y: y, loading: true, title: "", message: ""))
+            let status = name == "Searching…".localized ? "" : "Searching…".localized
+            card.addSubview(stateBox(y: y, loading: true, title: status, message: ""))
             y += Metric.stateHeight
             addInfo(y: y, name: name, meta: meta, showCopy: false)
             addKeys(y: y + Metric.infoHeight, keys: [("esc", "Close".localized)])
@@ -446,6 +462,13 @@ final class PeekMiniPanel: NSPanel {
         }
         let height = card.subviews.map(\.frame.maxY).max().map { $0 + 1 } ?? 200
         place(cardSize: NSSize(width: Metric.width, height: height))
+        if case .media = content {
+            if !reportedLoad, loaded.indices.contains(focused),
+               loaded[focused] != nil || (failed.contains(focused) && loaded.contains(where: { $0 != nil })) {
+                reportedLoad = true
+                onLoadFinished?(true, paths)
+            }
+        }
     }
 
     private func place(cardSize: NSSize) {
@@ -540,7 +563,7 @@ final class PeekMiniPanel: NSPanel {
             bar.add(slide, forKey: "slide")
             box.layer?.addSublayer(track)
             box.addSubview(MiniText(frame: NSRect(x: 0, y: 63.5, width: w, height: 15),
-                                    text: "Preparing preview".localized,
+                                    text: title.isEmpty ? "Preparing preview".localized : title,
                                     font: .systemFont(ofSize: 12), color: PanelStyle.textSecondary,
                                     alignment: .center))
         } else {
@@ -620,7 +643,7 @@ final class PeekMiniPanel: NSPanel {
 
     /// The six-image Figma card has two rows of three 94⅔ × 123 pt thumbnails.
     private func addThumbnails(y: CGFloat) -> CGFloat {
-        let pageSize = 6
+        let pageSize = PeekResultLabels.pageSize
         let start = focused / pageSize * pageSize
         let visibleCount = min(pageSize, infos.count - start)
         let columns = min(3, infos.count)
@@ -639,6 +662,8 @@ final class PeekMiniPanel: NSPanel {
             case .video(let url, _, _): tile.image = videoThumbnails[url]
             default: tile.showsPlaceholder(failed: failed.contains(index), artwork: FileTypeIcon.artwork(for: infos[index]))
             }
+            let info = infos[index]
+            tile.toolTip = info.isLocal ? info.url.path : info.filename
             tile.selected = index == focused
             tile.onClick = { [weak self] in
                 guard let self else { return }
@@ -665,16 +690,9 @@ final class PeekMiniPanel: NSPanel {
     }
 
     private func multiTitle() -> (String, String) {
-        let names = Set(infos.map(\.filename))
-        if names.count == 1, let name = names.first {
-            let folders = infos.map(Self.location(of:))
-            var meta = folders.prefix(2).joined(separator: "  ·  ")
-            if folders.count > 2 { meta += "  ·  +\(folders.count - 2)" }
-            return (String(format: "%d files named %@".localized, infos.count, name), meta)
-        }
         let info = infos[focused]
-        return (info.filename, String(format: "%1$d of %2$d".localized, focused + 1, infos.count)
-                + "  ·  " + Self.location(of: info))
+        let folder = resultFolders[info.url] ?? Self.location(of: info)
+        return (info.filename, "\(focused + 1)/\(infos.count)  ·  \(folder)")
     }
 
     private func meta(for info: MediaInfo) -> String {

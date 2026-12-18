@@ -282,11 +282,48 @@ enum LoadedMedia {
     }
 }
 
+// Capture the target (including symlink replacements) with nanosecond precision.
+// ctime also changes when a writer restores the old modification time.
+private struct LocalImageRevision: Equatable {
+    private let device: dev_t
+    private let inode: ino_t
+    private let size: off_t
+    private let modified, changed: timespec
+
+    init?(_ url: URL) {
+        var value = stat()
+        guard url.withUnsafeFileSystemRepresentation({ path in
+            guard let path else { return false }
+            return stat(path, &value) == 0
+        }) else { return nil }
+        device = value.st_dev
+        inode = value.st_ino
+        size = value.st_size
+        modified = value.st_mtimespec
+        changed = value.st_ctimespec
+    }
+
+    static func == (a: Self, b: Self) -> Bool {
+        a.device == b.device && a.inode == b.inode && a.size == b.size &&
+        a.modified.tv_sec == b.modified.tv_sec && a.modified.tv_nsec == b.modified.tv_nsec &&
+        a.changed.tv_sec == b.changed.tv_sec && a.changed.tv_nsec == b.changed.tv_nsec
+    }
+}
+
+private final class ImageCacheEntry {
+    let image: NSImage
+    let revision: LocalImageRevision?
+    init(_ image: NSImage, revision: LocalImageRevision? = nil) {
+        self.image = image
+        self.revision = revision
+    }
+}
+
 class ImageLoader {
-    private let imageCache = NSCache<NSString, NSImage>()
-    private let folderThumbnailCache = NSCache<NSString, NSImage>()
+    private let imageCache = NSCache<NSString, ImageCacheEntry>()
+    private let folderThumbnailCache = NSCache<NSString, ImageCacheEntry>()
     private let videoThumbnailCache = NSCache<NSString, NSImage>()
-    private let originalImageCache = NSCache<NSString, NSImage>()
+    private let originalImageCache = NSCache<NSString, ImageCacheEntry>()
     private let maxCacheSize: Int = 50 * 1024 * 1024
     private let maxOriginalCacheSize: Int = 300 * 1024 * 1024
     private let loadSemaphore = DispatchSemaphore(value: 2)
@@ -336,7 +373,7 @@ class ImageLoader {
                         return
                     }
                     var i2 = info
-                    i2.dimensions = self.originalImageCache.object(forKey: url.absoluteString as NSString)?.size ?? img.size
+                    i2.dimensions = url.isFileURL ? img.size : (self.originalImageCache.object(forKey: url.absoluteString as NSString)?.image.size ?? img.size)
                     DispatchQueue.main.async {
                         onProgress(i, .image(img, i2)); group.leave()
                     }
@@ -428,13 +465,10 @@ class ImageLoader {
     func loadImage(from url: URL, completion: @escaping (NSImage?) -> Void) {
         let cacheKey = url.absoluteString as NSString
 
-        if let cached = imageCache.object(forKey: cacheKey) {
-            completion(cached)
-            return
-        }
-
         if url.isFileURL {
-            loadLocalImage(from: url, cacheKey: cacheKey, completion: completion)
+            loadLocalImage(from: url, cache: imageCache, dimension: 1600, maxPixel: 800, completion: completion)
+        } else if let cached = imageCache.object(forKey: cacheKey) {
+            completion(cached.image)
         } else {
             loadRemoteCachedImage(from: url, cacheKey: cacheKey, fullResolution: false,
                                   completion: completion)
@@ -444,16 +478,7 @@ class ImageLoader {
     /// Home's 84-point folder tiles need only a Retina-sized decode. Keep
     /// these separate from the 800-pixel preview cache used by Image Inspect.
     func loadThumbnail(from url: URL, completion: @escaping (NSImage?) -> Void) {
-        let key = url.absoluteString as NSString
-        if let cached = folderThumbnailCache.object(forKey: key) {
-            completion(cached)
-            return
-        }
-        decodeLocalImage(from: url, quickLookMaxDimension: 192, maxPixel: 192) { [weak self] image in
-            guard let self else { return }
-            if let image { self.folderThumbnailCache.setObject(image, forKey: key, cost: self.cost(of: image)) }
-            DispatchQueue.main.async { completion(image) }
-        }
+        loadLocalImage(from: url, cache: folderThumbnailCache, dimension: 192, maxPixel: 192, completion: completion)
     }
 
     /// Produce a small poster for Recent and Preview History without decoding
@@ -515,25 +540,13 @@ class ImageLoader {
         }
     }
 
-    /// Returns the original decoded image used to create Peek's thumbnail.
-    /// A Peek-to-Inspect transition normally hits `originalImageCache`, so it
-    /// does not fetch or decode the image a second time.
+    /// Inspect must validate its own full-resolution entry, independently of Peek.
     func loadFullResolutionImage(from url: URL, completion: @escaping (NSImage?) -> Void) {
         let cacheKey = url.absoluteString as NSString
-        if let cached = originalImageCache.object(forKey: cacheKey) {
-            completion(cached)
-            return
-        }
-
         if url.isFileURL {
-            decodeLocalImage(from: url, quickLookMaxDimension: 4096) { [weak self] image in
-                guard let self, let image else {
-                    DispatchQueue.main.async { completion(nil) }
-                    return
-                }
-                self.cacheOriginal(image, key: cacheKey)
-                DispatchQueue.main.async { completion(image) }
-            }
+            loadLocalImage(from: url, cache: originalImageCache, dimension: 4096, maxPixel: nil, completion: completion)
+        } else if let cached = originalImageCache.object(forKey: cacheKey) {
+            completion(cached.image)
         } else {
             loadRemoteCachedImage(from: url, cacheKey: cacheKey, fullResolution: true) { [weak self] image in
                 guard let self = self, let image = image else {
@@ -542,7 +555,7 @@ class ImageLoader {
                 }
                 DispatchQueue.global(qos: .userInitiated).async {
                     let preview = self.resizeImage(image, maxDimension: 800)
-                    self.imageCache.setObject(preview, forKey: cacheKey, cost: self.cost(of: preview))
+                    self.imageCache.setObject(ImageCacheEntry(preview), forKey: cacheKey, cost: self.cost(of: preview))
                     DispatchQueue.main.async { completion(image) }
                 }
             }
@@ -574,17 +587,37 @@ class ImageLoader {
         }
     }
 
-    private func loadLocalImage(from url: URL, cacheKey: NSString, completion: @escaping (NSImage?) -> Void) {
-        decodeLocalImage(from: url, quickLookMaxDimension: 1600, maxPixel: 800) { [weak self] image in
-            guard let self, let image else {
+    private func loadLocalImage(from url: URL, cache: NSCache<NSString, ImageCacheEntry>,
+                                dimension: CGFloat, maxPixel: Int?, retry: Bool = true,
+                                completion: @escaping (NSImage?) -> Void) {
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        queue.async {
+            let key = url.absoluteString as NSString
+            guard let before = LocalImageRevision(url) else {
                 DispatchQueue.main.async { completion(nil) }
                 return
             }
-            // `image` may be an 800 px preview, so it must not be cached as the original.
-            let resized = self.resizeImage(image, maxDimension: 800)
-            self.imageCache.setObject(resized, forKey: cacheKey, cost: self.cost(of: resized))
-            DispatchQueue.main.async {
-                completion(resized)
+            if let hit = cache.object(forKey: key), hit.revision == before {
+                DispatchQueue.main.async { completion(hit.image) }
+                return
+            }
+            self.decodeLocalImage(from: url, quickLookMaxDimension: dimension, maxPixel: maxPixel) { image in
+                queue.async {
+                    let output = image.map { maxPixel == 800 ? self.resizeImage($0, maxDimension: 800) : $0 }
+                    guard LocalImageRevision(url) == before else {
+                        if retry {
+                            self.loadLocalImage(from: url, cache: cache, dimension: dimension,
+                                                maxPixel: maxPixel, retry: false, completion: completion)
+                        } else {
+                            DispatchQueue.main.async { completion(nil) }
+                        }
+                        return
+                    }
+                    if let output {
+                        cache.setObject(ImageCacheEntry(output, revision: before), forKey: key, cost: self.cost(of: output))
+                    }
+                    DispatchQueue.main.async { completion(output) }
+                }
             }
         }
     }
@@ -682,7 +715,7 @@ class ImageLoader {
             }
             DispatchQueue.global(qos: .userInitiated).async {
                 let resized = self.resizeImage(image, maxDimension: 800)
-                self.imageCache.setObject(resized, forKey: cacheKey, cost: self.cost(of: resized))
+                self.imageCache.setObject(ImageCacheEntry(resized), forKey: cacheKey, cost: self.cost(of: resized))
                 DispatchQueue.main.async { completion(resized) }
             }
         }
@@ -709,7 +742,7 @@ class ImageLoader {
                     if fullResolution { self.cacheOriginal(image, key: cacheKey) }
                     let output = fullResolution ? image : self.resizeImage(image, maxDimension: 800)
                     if !fullResolution {
-                        self.imageCache.setObject(output, forKey: cacheKey, cost: self.cost(of: output))
+                        self.imageCache.setObject(ImageCacheEntry(output), forKey: cacheKey, cost: self.cost(of: output))
                     }
                     DispatchQueue.main.async { completion(output) }
                 }
@@ -724,7 +757,7 @@ class ImageLoader {
     private func loadRemoteOriginal(from url: URL, cacheKey: NSString,
                                     completion: @escaping (NSImage?) -> Void) {
         if let cached = originalImageCache.object(forKey: cacheKey) {
-            completion(cached)
+            completion(cached.image)
             return
         }
 
@@ -820,7 +853,7 @@ class ImageLoader {
     }
 
     private func cacheOriginal(_ image: NSImage, key: NSString) {
-        originalImageCache.setObject(image, forKey: key, cost: cost(of: image))
+        originalImageCache.setObject(ImageCacheEntry(image), forKey: key, cost: cost(of: image))
     }
 
     private func cost(of image: NSImage) -> Int {
@@ -829,6 +862,7 @@ class ImageLoader {
 
     func clearCache() {
         imageCache.removeAllObjects()
+        folderThumbnailCache.removeAllObjects()
         videoThumbnailCache.removeAllObjects()
         originalImageCache.removeAllObjects()
         URLCache.shared.removeAllCachedResponses()

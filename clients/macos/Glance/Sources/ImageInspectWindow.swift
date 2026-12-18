@@ -1757,7 +1757,7 @@ final class ImageInspectWindow: NSWindow, NSWindowDelegate {
             return commands.count == 1 ? commandEntries[0]
                 : ActionMenuEntry(title: widget.displayName, creditCost: widget.taskCreditCost, submenu: commandEntries)
         }
-        if session?.mode == .compare, !widgetEntries.isEmpty {
+        if LivePreview.enabled, session?.mode == .compare, !widgetEntries.isEmpty {
             entries.insert(ActionMenuEntry(title: "Edit with AI".localized, submenu: widgetEntries), at: 0)
         }
         if let url = currentRevealInfo?.url, LivePreview.supports(url) {

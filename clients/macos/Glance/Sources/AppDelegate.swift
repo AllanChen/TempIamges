@@ -51,6 +51,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private var activeSourceAppName: String?
     private var isCheckingVisibleSelection = false
     private var activeRequestStartedAt = Date()
+    private var sourceWindow: AXUIElement?
+    private var recentPeek: (window: AXUIElement, directory: URL, time: TimeInterval)?
+    private var sessionFolder: URL?
+    private var peekStart: TimeInterval?
+    private func markPeek(_ stage: String) {
+        guard let peekStart else { return }
+        let ms = Int((ProcessInfo.processInfo.systemUptime - peekStart) * 1000)
+        Logger.info("Peek timing request=\(activeRequestID) stage=\(stage) elapsedMs=\(ms)")
+    }
+
+    private func rememberExact(_ url: URL) {
+        guard url.isFileURL, let sourceWindow, let text = lastPeekSelection?.text,
+              text == url.path || text == url.absoluteString || UserHome.expandingTilde(text) == url.path else { return }
+        recentPeek = (sourceWindow, url.deletingLastPathComponent(), ProcessInfo.processInfo.systemUptime)
+    }
     private var successfulRequestID: UInt64?
     /// True once launch has settled, so activation (Cmd-Tab / Dock click) may
     /// surface the Home window when nothing else is on screen. Suppressed
@@ -232,6 +247,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         Logger.info("AppDelegate: opening \(paths.count) Finder media item(s) as one batch")
         activeRequestID &+= 1
         activeRequestStartedAt = Date()
+        peekStart = nil
         activeSourceAppName = nil
         activeAnchor = nil
         loadAndShowMedia(paths: paths, at: NSEvent.mouseLocation, requestID: activeRequestID)
@@ -500,6 +516,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         activeRequestID &+= 1
         let requestID = activeRequestID
         activeRequestStartedAt = Date()
+        peekStart = ProcessInfo.processInfo.systemUptime
+        previewPanel?.onDocumentReady = { [weak self] in
+            guard let self, self.activeRequestID == requestID else { return }
+            self.markPeek("tabContentReady")
+        }
+        sourceWindow = nil
+        sessionFolder = nil
         successfulRequestID = nil
         PeekDiagnostics.recordTrigger()
         isLoadingImage = true
@@ -541,6 +564,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
 
             var bounds: CGRect?
             if let result = result, !result.text.isEmpty {
+                self.sourceWindow = result.sourceWindow
+                if let recent = self.recentPeek, let window = result.sourceWindow,
+                   CFEqual(window, recent.window), ProcessInfo.processInfo.systemUptime - recent.time < 300,
+                   result.contextDirectories.isEmpty || result.contextDirectories.contains(where: {
+                       recent.directory.path == $0.path || recent.directory.path.hasPrefix($0.path + "/")
+                   }) {
+                    self.sessionFolder = recent.directory
+                } else {
+                    self.recentPeek = nil
+                }
                 selected = result.text
                 contextDirectories = result.contextDirectories
                 bounds = result.bounds
@@ -562,6 +595,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func proceedWithPreview(text selected: String, anchor: CGPoint, requestID: UInt64,
                                     contextDirectories: [URL] = []) {
         guard requestID == activeRequestID else { return }
+        markPeek("selection")
         activeSelectionText = normalizedSelection(selected)
         if let activeAnchor {
             peekMini?.showLoading(name: "Searching…".localized, meta: activeSourceAppName ?? "",
@@ -612,6 +646,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func previewDetectedPaths(_ allHits: [DetectedPath], selected: String, anchor: CGPoint,
                                       requestID: UInt64, contextDirectories: [URL], hints: [String: String] = [:]) {
         guard requestID == activeRequestID else { return }
+        markPeek("detection")
         let resolved = allHits.filter { $0.url != nil }
         let unresolvedTokens = allHits.compactMap(\.unresolvedToken)
         Logger.info("AppDelegate: detected \(resolved.count) resolved + \(unresolvedTokens.count) unresolved")
@@ -704,8 +739,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
         
         // 先显示 loading 面板，让用户知道搜索正在进行
         if let miniAnchor = activeAnchor {
-            peekMini?.showLoading(name: uniqueTokens.first ?? "", meta: activeSourceAppName ?? "",
-                                  anchor: miniAnchor)
+            let extra = uniqueTokens.count > 1 ? "  +\(uniqueTokens.count - 1)" : ""
+            var details = [activeSourceAppName].compactMap { $0 }
+            if contextDirectories.count == 1, let folder = contextDirectories.first, folder.isFileURL {
+                details.append(folder.lastPathComponent + "/")
+            }
+            peekMini?.showLoading(name: (uniqueTokens.first ?? "") + extra,
+                                  meta: details.joined(separator: "  ·  "), anchor: miniAnchor)
         } else {
             var loadingInfo = MediaInfo(url: URL(fileURLWithPath: "/dev/null"), isLocal: true, kind: .other)
             loadingInfo.searchToken = uniqueTokens.first ?? ""
@@ -771,10 +811,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                 }, onComplete: {})
             }
             showNewRows()
+            let preferred = self.sessionFolder
             for token in uniqueTokens {
                 group.enter()
                 resolver.resolveSelection(token: token, contextDirectories: contextDirectories + [project].compactMap { $0 },
-                                          isCurrent: { requestID == self.activeRequestID }) { _, matches in
+                                          preferredDirectory: preferred, isCurrent: { requestID == self.activeRequestID }) { _, matches in
                     // Closest to any of the selection's folders first; ties keep the resolver's order.
                     func distance(_ url: URL) -> Int {
                         contextDirectories.map { Self.treeDistance(from: $0, to: url) }.min() ?? 0
@@ -787,8 +828,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
                             if left != right { return left }
                         }
                         let a = distance($0.element.url), b = distance($1.element.url)
-                        return a != b ? a < b : $0.offset < $1.offset
+                        if a != b { return a < b }
+                        let left = PeekResultLabels.preferred($0.element.url, directory: preferred, token: token)
+                        let right = PeekResultLabels.preferred($1.element.url, directory: preferred, token: token)
+                        if left != right { return left }
+                        let first = $0.element.lastModified ?? .distantPast
+                        let second = $1.element.lastModified ?? .distantPast
+                        return first != second ? first > second : $0.offset < $1.offset
                     }.map(\.element)
+                    self.markPeek("search")
                     take(sorted.prefix(share))
                     remaining[token] = Array(sorted.dropFirst(share))
                     showNewRows()
@@ -1052,7 +1100,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func openInContentPanel(info: MediaInfo) {
         fileNameResolver?.recordOpenedFile(info.url)
         let panel = ContentPanel.shared
-        panel.load(info: info)
+        let request = activeRequestID
+        panel.load(info: info) { [weak self] in
+            guard let self, request == self.activeRequestID, self.peekStart != nil,
+                  self.successfulRequestID != request else { return }
+            self.markPeek("contentReady")
+            self.rememberExact(info.url)
+            self.successfulRequestID = request
+            PeekDiagnostics.recordSuccess(latency: Date().timeIntervalSince(self.activeRequestStartedAt))
+        }
         panel.orderFrontRegardless()
         panel.makeKey()
     }
@@ -1250,6 +1306,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, StatusBarControllerDelegate,
     private func peekMiniDidLoad(succeeded: Bool, paths: [DetectedPath]) {
         isLoadingImage = false
         if succeeded {
+            markPeek("mediaReady")
+            if paths.count == 1, let url = paths.first?.url { rememberExact(url) }
             successfulRequestID = activeRequestID
             PeekDiagnostics.recordSuccess(latency: Date().timeIntervalSince(activeRequestStartedAt))
             return

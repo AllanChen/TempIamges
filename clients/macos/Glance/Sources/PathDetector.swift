@@ -401,11 +401,12 @@ class PathDetector {
         } else if name.hasPrefix("/") || name.hasPrefix("~/") {
             path = UserHome.expandingTilde(name)
         } else {
-            guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), name.utf8.count <= 255
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("://"), name.utf8.count <= 4096
             else { return [] }
-            let matches = context.map { $0.appendingPathComponent(name, isDirectory: false) }
+            let matches = context.map { $0.appendingPathComponent(name, isDirectory: false).standardizedFileURL }
                 .filter { FileManager.default.fileExists(atPath: $0.path) }
             if !matches.isEmpty { return matches.map { localKind(for: $0.path) } }
+            guard !name.contains("/") else { return [] }
             // A copied name may have no source window (for example, the Finder desktop).
             let path = desktop.appendingPathComponent(name, isDirectory: true).path
             var directory: ObjCBool = false
@@ -1038,5 +1039,50 @@ class PathDetector {
         if s.count <= max { return s }
         let prefix = s.prefix(max)
         return "\(prefix)…(\(s.count - max) more chars)"
+    }
+}
+
+/// Labels for namesakes in a single Peek request. No filesystem access.
+enum PeekResultLabels {
+    static let pageSize = 6
+    static func visibleIndices(focused: Int, count: Int) -> [Int] {
+        guard (0..<count).contains(focused) else { return [] }
+        let start = focused / pageSize * pageSize
+        return [focused] + (start..<min(start + pageSize, count)).filter { $0 != focused }
+    }
+
+    static func preferred(_ url: URL, directory: URL?, token: String) -> Bool {
+        guard let directory, !token.hasPrefix("/"), !token.hasPrefix("~"),
+              !token.split(separator: "/").contains("..") else { return false }
+        let file = url.standardizedFileURL.path
+        return [directory, directory.deletingLastPathComponent()].contains {
+            $0.path != "/" && $0.appendingPathComponent(token).standardizedFileURL.path == file
+        }
+    }
+
+    static func folders(for urls: [URL]) -> [URL: String] {
+        let groups = Dictionary(grouping: Set(urls.filter(\.isFileURL))) {
+            $0.lastPathComponent.lowercased()
+        }
+        var labels: [URL: String] = [:]
+        for group in groups.values where group.count > 1 {
+            let parents = group.map { $0.deletingLastPathComponent().pathComponents }
+            for (index, parts) in parents.enumerated() {
+                var depth = 1
+                for (other, candidate) in parents.enumerated() where other != index {
+                    let shared = zip(parts.reversed(), candidate.reversed()).prefix { $0 == $1 }.count
+                    depth = max(depth, shared + 1)
+                }
+                labels[group[index]] = NSString.path(withComponents: Array(parts.suffix(depth)))
+            }
+        }
+        return labels
+    }
+
+    static func adjacentRow(_ index: Int, count: Int, down: Bool) -> Int {
+        guard count > 3 else { return index }
+        if !down { return index < 3 ? index : index - 3 }
+        guard (index / 3 + 1) * 3 < count else { return index }
+        return min(index + 3, count - 1)
     }
 }
